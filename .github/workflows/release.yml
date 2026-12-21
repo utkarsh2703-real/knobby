@@ -170,8 +170,9 @@ jobs:
             echo "Applications in DMG is missing or not a symlink" >&2
             exit 1
           }
+          # readlink can't show a stray character at the end, but the link's length can.
           apps_target="$(readlink "$dmg_mount/Applications")"
-          [[ "$apps_target" == "/Applications" ]] || {
+          [[ "$apps_target" == "/Applications" && "$(stat -f %z "$dmg_mount/Applications")" == "13" ]] || {
             echo "Applications symlink points to $apps_target (expected /Applications)" >&2
             exit 1
           }
