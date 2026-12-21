@@ -41,6 +41,7 @@ final class GainRenderer: Sendable {
 
     /// The tone needs this to know which part of the sound is bass and which is treble.
     func setSampleRate(_ rate: Double) {
+        guard rate.isFinite, rate > 0 else { return }
         sampleRateBits.store(rate.bitPattern, ordering: .relaxed)
     }
 
@@ -69,9 +70,11 @@ final class GainRenderer: Sendable {
         )
         // Worked on as a copy, which is faster than reaching into the object for every sample.
         var filter = filter
-        filter.prepare(target: tone, sampleRate: Double(bitPattern: sampleRateBits.load(ordering: .relaxed)))
         let isFiltering = filter.isActive
-        let target = Float(bitPattern: targetBits.load(ordering: .relaxed)) * ToneFilter.headroom(for: tone)
+        // Match the larger of the target and current filter levels, and step the filter after
+        // this block so turning a boost on lets headroom drop before the filter rises.
+        let headroom = ToneFilter.headroom(for: pointwiseMax(tone, filter.levels))
+        let target = Float(bitPattern: targetBits.load(ordering: .relaxed)) * headroom
         let start = Float(bitPattern: currentBits.load(ordering: .relaxed))
         var end = start
         var peak: Float = 0
@@ -87,7 +90,8 @@ final class GainRenderer: Sendable {
                 var gain = start
                 for frame in 0..<count {
                     gain += (target - gain) * Self.smoothing
-                    let sample = samples[frame * channels + sourceChannel]
+                    let raw = samples[frame * channels + sourceChannel]
+                    let sample: Float = raw.isFinite ? raw : 0
                     peak = max(peak, abs(sample))
                     let shaped = isFiltering ? filter.process(sample, channel: outputChannel) : sample
                     destination[frame * stride + channel] = Self.limit(shaped * gain)
@@ -96,6 +100,7 @@ final class GainRenderer: Sendable {
                 outputChannel += 1
             }
         }
+        filter.prepare(target: tone, sampleRate: Double(bitPattern: sampleRateBits.load(ordering: .relaxed)))
         self.filter = filter
         currentBits.store(end.bitPattern, ordering: .relaxed)
         if peak > 0 { heard.store(true, ordering: .relaxed) }
@@ -103,11 +108,13 @@ final class GainRenderer: Sendable {
 
     /// Leaves normal levels alone and eases louder ones towards 1, which is the loudest a speaker accepts.
     static func limit(_ sample: Float) -> Float {
+        guard !sample.isNaN else { return 0 }
+        guard sample.isFinite else { return sample < 0 ? -1 : 1 }
         let size = abs(sample)
         guard size > limiterThreshold else { return sample }
         let room = 1 - limiterThreshold
-        let excess = (size - limiterThreshold) / room
-        let limited = limiterThreshold + room * (excess / (1 + excess))
+        let delta = size - limiterThreshold
+        let limited = min(limiterThreshold + room * (delta / (delta + room)), 1)
         return sample < 0 ? -limited : limited
     }
 }

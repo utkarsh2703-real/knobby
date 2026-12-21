@@ -38,7 +38,7 @@ extension AudioObjectID {
         var value = 0.0
         var size = UInt32(MemoryLayout<Double>.size)
         let status = AudioObjectGetPropertyData(self, &address, 0, nil, &size, &value)
-        return status == noErr && value > 0 ? value : nil
+        return status == noErr && value.isFinite && value > 0 ? value : nil
     }
 
     /// A setting of an output device, or nil if the device does not have it.

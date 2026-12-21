@@ -11,7 +11,7 @@ struct ToneFilter {
     private static let trebleFrequency = 5000.0
 
     /// Bass, middle and treble as they sound now, on their way to the wanted tone.
-    private var levels = SIMD3<Float>.zero
+    private(set) var levels = SIMD3<Float>.zero
     private var sampleRate = 0.0
     private var bass = Band()
     private var middle = Band()
@@ -22,7 +22,10 @@ struct ToneFilter {
 
     /// Call once before each block of sound.
     mutating func prepare(target: SIMD3<Float>, sampleRate: Double) {
-        guard target != levels || sampleRate != self.sampleRate else { return }
+        // Keep the last valid rate if a device reports zero, negative or non-finite.
+        let rate = sampleRate.isFinite && sampleRate > 0 ? sampleRate : self.sampleRate
+        guard rate > 0 else { return }
+        guard target != levels || rate != self.sampleRate else { return }
         let change = (target - levels).clamped(lowerBound: .init(repeating: -Self.step), upperBound: .init(repeating: Self.step))
         if !isActive {
             // Leftovers from the last time the filter ran would be heard as a click.
@@ -31,10 +34,10 @@ struct ToneFilter {
             treble.clear()
         }
         levels += change
-        self.sampleRate = sampleRate
-        bass.setLowShelf(Self.bassFrequency, decibels: Double(levels.x), sampleRate: sampleRate)
-        middle.setPeak(Self.middleFrequency, decibels: Double(levels.y), sampleRate: sampleRate)
-        treble.setHighShelf(Self.trebleFrequency, decibels: Double(levels.z), sampleRate: sampleRate)
+        self.sampleRate = rate
+        bass.setLowShelf(Self.bassFrequency, decibels: Double(levels.x), sampleRate: rate)
+        middle.setPeak(Self.middleFrequency, decibels: Double(levels.y), sampleRate: rate)
+        treble.setHighShelf(Self.trebleFrequency, decibels: Double(levels.z), sampleRate: rate)
     }
 
     /// `channel` is 0 for left and 1 for right.
@@ -61,11 +64,17 @@ private struct Band {
 
     mutating func process(_ x: Float, _ channel: Int) -> Float {
         let y = b0 * x + first[channel]
-        first[channel] = b1 * x - a1 * y + second[channel]
-        second[channel] = b2 * x - a2 * y
+        let nextFirst = b1 * x - a1 * y + second[channel]
+        let nextSecond = b2 * x - a2 * y
+        // Reset only this channel if a bad sample overflows the filter, so sound resumes cleanly.
+        guard y.isFinite, nextFirst.isFinite, nextSecond.isFinite else {
+            first[channel] = 0
+            second[channel] = 0
+            return 0
+        }
         // Vanishingly small leftovers after silence are very slow for the processor.
-        if abs(first[channel]) < 1e-20 { first[channel] = 0 }
-        if abs(second[channel]) < 1e-20 { second[channel] = 0 }
+        first[channel] = abs(nextFirst) < 1e-20 ? 0 : nextFirst
+        second[channel] = abs(nextSecond) < 1e-20 ? 0 : nextSecond
         return y
     }
 

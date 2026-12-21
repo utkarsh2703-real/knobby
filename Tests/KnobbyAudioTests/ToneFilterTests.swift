@@ -67,4 +67,56 @@ private func change(_ tone: SIMD3<Float>, frequency: Double, sampleRate: Double 
         #expect(ToneFilter.headroom(for: [0, -6, 0]) == 1)
         #expect(abs(ToneFilter.headroom(for: [6, 0, 2]) - 0.501) < 0.001)
     }
+
+    @Test func recoversFromNonFiniteAndHugeSamples() {
+        let sampleRate = 48_000.0
+        for bad in [Float.nan, .infinity, -.infinity, 1e38] {
+            var filter = ToneFilter()
+            for _ in 0..<20 {
+                filter.prepare(target: [12, 6, 12], sampleRate: sampleRate)
+            }
+            for channel in 0..<2 {
+                _ = filter.process(bad, channel: channel)
+            }
+            var peaks: [Float] = [0, 0]
+            var allFinite = true
+            var index = 0
+            for block in 0..<25 {
+                filter.prepare(target: [12, 6, 12], sampleRate: sampleRate)
+                for _ in 0..<480 {
+                    let sample = Float(sin(2 * .pi * 440 * Double(index) / sampleRate)) * 0.25
+                    for channel in 0..<2 {
+                        let out = filter.process(sample, channel: channel)
+                        if !out.isFinite { allFinite = false }
+                        if block == 24 { peaks[channel] = max(peaks[channel], abs(out)) }
+                    }
+                    index += 1
+                }
+            }
+            #expect(allFinite)
+            #expect(peaks[0] > 0.05)
+            #expect(peaks[1] > 0.05)
+        }
+    }
+
+    @Test func ignoresInvalidSampleRates() {
+        for badRate in [0.0, -48_000.0, .nan, .infinity, -.infinity] {
+            var fresh = ToneFilter()
+            fresh.prepare(target: [8, 0, 0], sampleRate: badRate)
+            #expect(!fresh.isActive)
+            #expect(fresh.process(0.5, channel: 0) == 0.5)
+            fresh.prepare(target: [8, 0, 0], sampleRate: 48_000)
+            #expect(fresh.isActive)
+            #expect(fresh.process(0.5, channel: 0).isFinite)
+
+            var active = ToneFilter()
+            for _ in 0..<10 {
+                active.prepare(target: [8, 0, 0], sampleRate: 48_000)
+            }
+            active.prepare(target: [4, 0, 0], sampleRate: badRate)
+            for _ in 0..<100 {
+                #expect(active.process(0.25, channel: 0).isFinite)
+            }
+        }
+    }
 }

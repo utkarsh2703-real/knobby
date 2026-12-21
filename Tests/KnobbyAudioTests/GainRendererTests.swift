@@ -1,4 +1,6 @@
 import CoreAudio
+import Foundation
+import KnobbyCore
 import Testing
 @testable import KnobbyAudio
 
@@ -114,5 +116,115 @@ private func render(
         #expect(!renderer.hasHeardSound)
         _ = render(renderer, input: [(2, [0, 0.1])], outputChannels: [2], frames: 1)
         #expect(renderer.hasHeardSound)
+    }
+
+    @Test func limiterReturnsFiniteSamplesInRangeForEveryExtremeValue() {
+        let extremes: [Float] = [
+            .nan, .signalingNaN, .infinity, -.infinity,
+            .greatestFiniteMagnitude, -.greatestFiniteMagnitude, 1e38, -1e38,
+        ]
+        for value in extremes {
+            let limited = GainRenderer.limit(value)
+            #expect(limited.isFinite)
+            #expect((-1...1).contains(limited))
+        }
+        #expect(GainRenderer.limit(.nan) == 0)
+        #expect(GainRenderer.limit(.infinity) == 1)
+        #expect(GainRenderer.limit(-.infinity) == -1)
+    }
+
+    @Test func recoversOnBothChannelsAfterABadSample() {
+        let frames = 480
+        let sampleRate = 48_000.0
+        func sineBlock(startingAt offset: Int) -> [Float] {
+            var samples = [Float](repeating: 0, count: frames * 2)
+            for frame in 0..<frames {
+                let value = Float(sin(2 * .pi * 440 * Double(offset + frame) / sampleRate)) * 0.25
+                samples[frame * 2] = value
+                samples[frame * 2 + 1] = value
+            }
+            return samples
+        }
+
+        for bad in [Float.nan, .infinity, -.infinity, 1e38] {
+            let renderer = GainRenderer(gain: 0.5)
+            renderer.setTone(Tone(bass: 12, middle: 6, treble: 12))
+            var offset = 0
+            for _ in 0..<20 {
+                _ = render(renderer, input: [(2, sineBlock(startingAt: offset))], outputChannels: [2], frames: frames)
+                offset += frames
+            }
+
+            var poisoned = sineBlock(startingAt: offset)
+            poisoned[0] = bad
+            poisoned[1] = bad
+            let during = render(renderer, input: [(2, poisoned)], outputChannels: [2], frames: frames)[0]
+            offset += frames
+            #expect(during.allSatisfy { $0.isFinite && (-1...1).contains($0) })
+
+            var lastBlock: [Float] = []
+            for _ in 0..<25 {
+                lastBlock = render(renderer, input: [(2, sineBlock(startingAt: offset))], outputChannels: [2], frames: frames)[0]
+                offset += frames
+                #expect(lastBlock.allSatisfy { $0.isFinite && (-1...1).contains($0) })
+            }
+            let leftPeak = stride(from: 0, to: lastBlock.count, by: 2).map { abs(lastBlock[$0]) }.max() ?? 0
+            let rightPeak = stride(from: 1, to: lastBlock.count, by: 2).map { abs(lastBlock[$0]) }.max() ?? 0
+            #expect(leftPeak > 0.01)
+            #expect(rightPeak > 0.01)
+        }
+    }
+
+    @Test func switchingBoostedAndNormalNeverSurges() {
+        let frames = 480
+        let sampleRate = 48_000.0
+        let halfVolume = Volume(50).gain
+        let margin = Float(pow(10, 0.5 / 20))
+        let tones: [(from: Tone, to: Tone)] = [
+            (Tone(bass: 12, middle: 0, treble: 0), .normal),
+            (Tone(bass: 0, middle: 0, treble: 12), .normal),
+            (Tone(bass: 12, middle: 0, treble: 12), .normal),
+            (.normal, Tone(bass: 12, middle: 0, treble: 0)),
+            (.normal, Tone(bass: 0, middle: 0, treble: 12)),
+            (.normal, Tone(bass: 12, middle: 0, treble: 12)),
+        ]
+
+        for frequency in [100.0, 80.0, 8_000.0] {
+            for (from, to) in tones {
+                let renderer = GainRenderer(gain: halfVolume, startingAt: halfVolume)
+                renderer.setTone(from)
+                var offset = 0
+
+                func nextBlock() -> [Float] {
+                    var samples = [Float](repeating: 0, count: frames * 2)
+                    for frame in 0..<frames {
+                        let value = Float(sin(2 * .pi * frequency * Double(offset + frame) / sampleRate)) * 0.5
+                        samples[frame * 2] = value
+                        samples[frame * 2 + 1] = value
+                    }
+                    offset += frames
+                    return render(renderer, input: [(2, samples)], outputChannels: [2], frames: frames)[0]
+                }
+
+                var beforePeak: Float = 0
+                for block in 0..<60 {
+                    let out = nextBlock()
+                    if block >= 50 { beforePeak = max(beforePeak, out.map(abs).max() ?? 0) }
+                }
+
+                renderer.setTone(to)
+                var transitionPeak: Float = 0
+                var afterPeak: Float = 0
+                for block in 0..<60 {
+                    let out = nextBlock()
+                    let blockPeak = out.map(abs).max() ?? 0
+                    transitionPeak = max(transitionPeak, blockPeak)
+                    if block >= 50 { afterPeak = max(afterPeak, blockPeak) }
+                }
+
+                let allowed = max(beforePeak, afterPeak) * margin
+                #expect(transitionPeak <= allowed)
+            }
+        }
     }
 }
