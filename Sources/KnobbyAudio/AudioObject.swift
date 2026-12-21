@@ -1,0 +1,79 @@
+import CoreAudio
+
+/// A Core Audio call that failed, with the code macOS returned.
+struct AudioError: Error {
+    let status: OSStatus
+
+    static func check(_ status: OSStatus) throws {
+        guard status == noErr else { throw AudioError(status: status) }
+    }
+}
+
+/// Typed access to Core Audio properties, which are otherwise raw memory.
+extension AudioObjectID {
+    static let system = AudioObjectID(kAudioObjectSystemObject)
+
+    private static func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(
+            mSelector: selector,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+    }
+
+    func number(_ selector: AudioObjectPropertySelector) throws -> UInt32 {
+        var address = Self.address(selector)
+        var value: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        try AudioError.check(AudioObjectGetPropertyData(self, &address, 0, nil, &size, &value))
+        return value
+    }
+
+    func string(_ selector: AudioObjectPropertySelector) throws -> String {
+        var address = Self.address(selector)
+        var value: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        try AudioError.check(AudioObjectGetPropertyData(self, &address, 0, nil, &size, &value))
+        return value.map { $0.takeRetainedValue() as String } ?? ""
+    }
+
+    func objects(_ selector: AudioObjectPropertySelector) throws -> [AudioObjectID] {
+        var address = Self.address(selector)
+        var size: UInt32 = 0
+        try AudioError.check(AudioObjectGetPropertyDataSize(self, &address, 0, nil, &size))
+        var values = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        try AudioError.check(AudioObjectGetPropertyData(self, &address, 0, nil, &size, &values))
+        // The list can shrink between the two calls.
+        return Array(values.prefix(Int(size) / MemoryLayout<AudioObjectID>.size))
+    }
+
+    /// Calls `handler` on the main queue whenever the property changes, until the result is released.
+    func observe(
+        _ selector: AudioObjectPropertySelector,
+        handler: @escaping @MainActor () -> Void
+    ) -> PropertyObservation {
+        PropertyObservation(object: self, address: Self.address(selector), handler: handler)
+    }
+}
+
+/// Keeps a property listener alive. Releasing it removes the listener.
+final class PropertyObservation {
+    private let object: AudioObjectID
+    private var address: AudioObjectPropertyAddress
+    private let block: AudioObjectPropertyListenerBlock
+
+    fileprivate init(
+        object: AudioObjectID,
+        address: AudioObjectPropertyAddress,
+        handler: @escaping @MainActor () -> Void
+    ) {
+        self.object = object
+        self.address = address
+        block = { _, _ in MainActor.assumeIsolated { handler() } }
+        AudioObjectAddPropertyListenerBlock(object, &self.address, .main, block)
+    }
+
+    deinit {
+        AudioObjectRemovePropertyListenerBlock(object, &address, .main, block)
+    }
+}

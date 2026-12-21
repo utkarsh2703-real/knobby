@@ -1,12 +1,100 @@
+import Foundation
 import KnobbyCore
 
-/// Interface only for now; the audio work replaces this file.
+/// Reports which apps are playing and applies a volume to each one.
 @MainActor
 public final class AudioEngine {
+    /// Called with the apps to list whenever that list changes.
     public var onAppsChanged: ([PlayingApp]) -> Void = { _ in }
+    /// Called with true when a playing app can't be heard, which is how macOS refuses audio access.
     public var onBlockedChanged: (Bool) -> Void = { _ in }
+
+    private let processList = ProcessList()
+    private let output = OutputDevice()
+    private var lingering = LingeringApps()
+    /// The last process list read, so turning the knob does not re-read it on every step.
+    private var apps: [AudioApp] = []
+    private var volumes: [String: Volume] = [:]
+    private var taps: [String: AppTap] = [:]
+    private var lingerTimer: Task<Void, Never>?
+    private let access = AccessCheck()
+
     public init() {}
-    public func start() {}
-    public func stop() {}
-    public func setVolumes(_ volumes: [String: Volume]) {}
+
+    public func start() {
+        processList.onChange = { [weak self] in self?.refresh() }
+        output.onChange = { [weak self] in
+            // Taps are bound to one device, so they are rebuilt for the new one.
+            self?.taps = [:]
+            self?.access.stop()
+            self?.refresh()
+        }
+        access.onGranted = { [weak self] in
+            self?.onBlockedChanged(false)
+            self?.updateTaps()
+        }
+        access.onBlocked = { [weak self] in self?.onBlockedChanged(true) }
+        processList.start()
+        output.start()
+        refresh()
+    }
+
+    /// Hands every app's sound back to macOS.
+    public func stop() {
+        processList.stop()
+        output.stop()
+        lingerTimer?.cancel()
+        access.stop()
+        taps = [:]
+    }
+
+    public func setVolumes(_ volumes: [String: Volume]) {
+        self.volumes = volumes
+        updateTaps()
+    }
+
+    // MARK: Private
+
+    private func refresh() {
+        apps = processList.apps()
+        let playing = apps.filter(\.isPlaying).map(\.app)
+        onAppsChanged(lingering.update(playing: playing, now: ProcessInfo.processInfo.systemUptime))
+        updateTaps()
+
+        lingerTimer?.cancel()
+        guard lingering.hasQuietApps(playing: playing) else { return }
+        lingerTimer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(LingeringApps.lingerSeconds))
+            if !Task.isCancelled { self?.refresh() }
+        }
+    }
+
+    /// Makes the taps match the wanted volumes. Apps at 100% are left completely alone.
+    private func updateTaps() {
+        // Taking over before sound is known to arrive would leave the app silent.
+        guard access.isGranted else { return checkAccess() }
+
+        var kept: [String: AppTap] = [:]
+        for app in apps {
+            guard let volume = volumes[app.app.id], volume != .unchanged else { continue }
+            if let tap = taps[app.app.id], tap.processes == app.processes {
+                tap.renderer.setGain(volume.gain)
+                kept[app.app.id] = tap
+            } else if let uid = try? output.uid() {
+                // Release the old tap first, so the app is never tapped twice.
+                taps[app.app.id] = nil
+                kept[app.app.id] = try? AppTap(processes: app.processes, outputUID: uid, mode: .control(gain: volume.gain))
+            }
+        }
+        taps = kept
+    }
+
+    /// Asks for access only once the user has a volume to apply, not at first launch.
+    private func checkAccess() {
+        let app = apps.first { app in
+            app.isPlaying && volumes[app.app.id].map { $0 != .unchanged } == true
+        }
+        guard let app, let uid = try? output.uid() else { return access.stop() }
+        access.start(processes: app.processes, outputUID: uid)
+    }
 }
