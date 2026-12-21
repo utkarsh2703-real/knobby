@@ -5,7 +5,8 @@ import KnobbyAudio
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = MixerModel(engine: AudioEngine(), store: VolumeStore(defaults: .standard))
-    private lazy var player = PlayerWindow { [model] in PanelView(model: model) }
+    private let updates = UpdateModel(updater: .standard())
+    private lazy var player = PlayerWindow { [model, updates] in PanelView(model: model, updates: updates) }
     private var statusItem: NSStatusItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -17,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem = item
 
         model.start()
+        updates.start()
     }
 
     func applicationWillTerminate(_ notification: Notification) {

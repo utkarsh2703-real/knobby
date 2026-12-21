@@ -7,6 +7,7 @@ struct PanelView: View {
     private static let edgeHeight: CGFloat = 9
 
     let model: MixerModel
+    let updates: UpdateModel
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var isFocused: Bool
@@ -48,6 +49,10 @@ struct PanelView: View {
                 onListBoundsChanged: { listBounds = $0 },
                 onRowFrameChanged: { id, frame in rowFrames[id] = frame }
             )
+            // Sits in the gap below, so nothing moves when it appears.
+            .overlay(alignment: .bottom) {
+                UpdateButton(updates: updates).offset(y: UpdateButton.height + 8)
+            }
 
             HStack(alignment: .center, spacing: 12) {
                 KnobView(

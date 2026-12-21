@@ -6,7 +6,7 @@ ifneq ($(wildcard $(SDK_26_5)),)
 export SDKROOT := $(SDK_26_5)
 endif
 
-.PHONY: build test app run
+.PHONY: build test app run release
 
 build:
 	swift build
@@ -19,3 +19,6 @@ app:
 
 run: app
 	open dist/Knobby.app
+
+release:
+	Scripts/release.sh "$(VERSION)"
