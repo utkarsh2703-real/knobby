@@ -13,5 +13,6 @@ let package = Package(
         .executableTarget(name: "Knobby", dependencies: ["KnobbyCore", "KnobbyAudio"]),
         .testTarget(name: "KnobbyCoreTests", dependencies: ["KnobbyCore"]),
         .testTarget(name: "KnobbyAudioTests", dependencies: ["KnobbyAudio"]),
+        .testTarget(name: "KnobbyTests", dependencies: ["Knobby", "KnobbyCore"]),
     ]
 )

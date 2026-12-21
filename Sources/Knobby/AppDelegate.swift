@@ -1,12 +1,11 @@
 import AppKit
 import KnobbyAudio
-import SwiftUI
 
-/// Owns the menu bar icon and the panel it opens.
+/// Owns the menu bar icon and the player it opens.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = MixerModel(engine: AudioEngine(), store: VolumeStore(defaults: .standard))
-    private let popover = NSPopover()
+    private lazy var player = PlayerWindow { [model] in PanelView(model: model) }
     private var statusItem: NSStatusItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -17,8 +16,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         statusItem = item
 
-        popover.behavior = .transient
-        popover.contentViewController = NSHostingController(rootView: PanelView(model: model))
         model.start()
     }
 
@@ -29,18 +26,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func clickedIcon() {
         if NSApp.currentEvent?.type == .rightMouseUp {
             showMenu()
-        } else {
-            togglePanel()
-        }
-    }
-
-    private func togglePanel() {
-        guard let button = statusItem?.button else { return }
-        if popover.isShown {
-            popover.performClose(nil)
-        } else {
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-            popover.contentViewController?.view.window?.makeKey()
+        } else if let button = statusItem?.button {
+            player.toggle(below: button)
         }
     }
 
