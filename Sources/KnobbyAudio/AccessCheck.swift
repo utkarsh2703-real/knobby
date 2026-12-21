@@ -21,10 +21,18 @@ final class AccessCheck {
     func start(processes: [AudioObjectID], outputUID: String) {
         guard listening == nil || processes != self.processes else { return }
         stop()
-        guard let tap = try? AppTap(processes: processes, outputUID: outputUID, mode: .listen) else { return }
         self.processes = processes
 
         listening = Task { [weak self] in
+            // The first tap waits until the user answers the permission prompt, so it must not block the app.
+            let creation = Task.detached { try? AppTap(processes: processes, outputUID: outputUID, mode: .listen) }
+            let tap = await creation.value
+            if Task.isCancelled { return }
+            guard let tap else {
+                self?.listening = nil
+                return
+            }
+
             let clock = ContinuousClock()
             let start = clock.now
             var hasReported = false

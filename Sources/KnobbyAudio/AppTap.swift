@@ -5,7 +5,9 @@ import CoreAudio
 ///
 /// macOS silences the app's own output only while Knobby reads it (`mutedWhenTapped`),
 /// so if Knobby quits or crashes the app is heard normally again.
-final class AppTap {
+///
+/// Safe to pass between threads: nothing changes between `init` and `deinit`.
+final class AppTap: @unchecked Sendable {
     enum Mode {
         /// Replaces the app's sound with a copy at this gain.
         case control(gain: Float)
