@@ -67,7 +67,8 @@ jobs:
           persist-credentials: false
 
       # A token with only contents: read cannot see drafts, so draft checks happen here after approval.
-      - name: Verify draft release and assets
+      - name: Download draft release and assets
+        id: download
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -81,64 +82,173 @@ jobs:
           count="$(jq 'length' <<< "$release_json")"
           [[ "$count" == "1" ]] || { echo "Expected 1 release for $tag, found $count" >&2; exit 1; }
 
-          is_draft="$(jq -r '.[0].draft' <<< "$release_json")"
+          release_obj="$(jq -c '.[0]' <<< "$release_json")"
+          release_id="$(jq -r '.id' <<< "$release_obj")"
+          [[ "$release_id" =~ ^[0-9]+$ ]] || { echo "Unexpected release id: $release_id" >&2; exit 1; }
+
+          is_draft="$(jq -r '.draft' <<< "$release_obj")"
           [[ "$is_draft" == "true" ]] || { echo "Release $tag is not a draft" >&2; exit 1; }
 
-          target="$(jq -r '.[0].target_commitish' <<< "$release_json")"
+          target="$(jq -r '.target_commitish' <<< "$release_obj")"
           [[ "$target" == "$COMMIT" ]] || { echo "Release target $target does not match $COMMIT" >&2; exit 1; }
 
           expected_assets="$(jq -nc --arg v "$VERSION" '["Knobby-\($v).dmg", "Knobby-\($v).zip", "Knobby-\($v).zip.sig"] | sort')"
-          actual_assets="$(jq -c '.[0].assets | map(.name) | sort' <<< "$release_json")"
+          actual_assets="$(jq -c '.assets | map(.name) | sort' <<< "$release_obj")"
           [[ "$actual_assets" == "$expected_assets" ]] || {
             echo "Unexpected assets: $actual_assets (expected $expected_assets)" >&2
             exit 1
           }
-          jq -e '.[0].assets | all(.state == "uploaded")' <<< "$release_json" >/dev/null || {
-            echo "Not all release assets finished uploading" >&2
+          jq -e '.assets | all((.id | type == "number") and (.state == "uploaded") and ((.digest // "") | test("^sha256:[0-9a-f]{64}$")))' <<< "$release_obj" >/dev/null || {
+            echo "Release assets are incomplete or missing valid sha256 digests" >&2
             exit 1
           }
 
-          work="$(mktemp -d)"
-          dmg_mount="$work/dmg"
+          assets_manifest="$(jq -c '[.assets | sort_by(.name)[] | {name, id, digest}]' <<< "$release_obj")"
+          work="$(mktemp -d "${RUNNER_TEMP:-/tmp}/knobby-release.XXXXXX")"
+          trap 'rm -rf "$work"' ERR
+
+          while IFS=$'\t' read -r asset_id asset_name asset_digest; do
+            [[ "$asset_id" =~ ^[0-9]+$ ]] || { echo "Unexpected asset id: $asset_id" >&2; exit 1; }
+            [[ "$asset_digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "Missing or invalid digest for $asset_name" >&2; exit 1; }
+            gh api -H 'Accept: application/octet-stream' "repos/$GH_REPO/releases/assets/$asset_id" > "$work/$asset_name"
+            actual_digest="sha256:$(shasum -a 256 "$work/$asset_name" | awk '{print $1}')"
+            [[ "$actual_digest" == "$asset_digest" ]] || {
+              echo "Digest mismatch for $asset_name: got $actual_digest, expected $asset_digest" >&2
+              exit 1
+            }
+          done < <(jq -r '.assets | sort_by(.name)[] | "\(.id)\t\(.name)\t\(.digest // "")"' <<< "$release_obj")
+
+          {
+            echo "release_id=$release_id"
+            echo "assets_manifest=$assets_manifest"
+            echo "work_dir=$work"
+          } >> "$GITHUB_OUTPUT"
+
+      # Keep verification in its own step without GH_TOKEN while unpacking archives and mounting disk images.
+      - name: Verify archive and disk image
+        env:
+          VERSION: ${{ inputs.version }}
+          WORK_DIR: ${{ steps.download.outputs.work_dir }}
+        run: |
+          set -euo pipefail
+          [[ -n "$WORK_DIR" && -d "$WORK_DIR" ]] || { echo "Missing work directory" >&2; exit 1; }
+
+          dmg_mount="$WORK_DIR/dmg"
           dmg_mounted=0
           cleanup() {
             if [[ "$dmg_mounted" == "1" ]]; then
               hdiutil detach -quiet "$dmg_mount" || hdiutil detach -force -quiet "$dmg_mount" || true
             fi
-            rm -rf "$work"
+            rm -rf "$WORK_DIR"
           }
           trap cleanup EXIT
 
-          while IFS=$'\t' read -r asset_id asset_name; do
-            [[ "$asset_id" =~ ^[0-9]+$ ]] || { echo "Unexpected asset id: $asset_id" >&2; exit 1; }
-            gh api -H 'Accept: application/octet-stream' "repos/$GH_REPO/releases/assets/$asset_id" > "$work/$asset_name"
-          done < <(jq -r '.[0].assets[] | "\(.id)\t\(.name)"' <<< "$release_json")
+          swiftc -parse-as-library Sources/KnobbyCore/Update.swift Scripts/verify-update.swift -o "$WORK_DIR/verify-update"
+          "$WORK_DIR/verify-update" "$WORK_DIR/Knobby-$VERSION.zip" "$WORK_DIR/Knobby-$VERSION.zip.sig" Resources/Info.plist
 
-          swiftc -parse-as-library Sources/KnobbyCore/Update.swift Scripts/verify-update.swift -o "$work/verify-update"
-          "$work/verify-update" "$work/Knobby-$VERSION.zip" "$work/Knobby-$VERSION.zip.sig" Resources/Info.plist
-
-          mkdir -p "$work/zip"
-          ditto -x -k "$work/Knobby-$VERSION.zip" "$work/zip"
-          zip_plist="$work/zip/Knobby.app/Contents/Info.plist"
-          [[ -f "$zip_plist" ]] || { echo "Knobby.app/Contents/Info.plist missing from zip" >&2; exit 1; }
+          mkdir -p "$WORK_DIR/zip"
+          ditto -x -k "$WORK_DIR/Knobby-$VERSION.zip" "$WORK_DIR/zip"
+          [[ -d "$WORK_DIR/zip/Knobby.app" && ! -L "$WORK_DIR/zip/Knobby.app" ]] || {
+            echo "Knobby.app missing or not a directory in zip" >&2
+            exit 1
+          }
+          zip_plist="$WORK_DIR/zip/Knobby.app/Contents/Info.plist"
+          [[ -f "$zip_plist" && ! -L "$zip_plist" ]] || { echo "Knobby.app/Contents/Info.plist missing from zip" >&2; exit 1; }
           zip_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$zip_plist")"
           [[ "$zip_version" == "$VERSION" ]] || { echo "Zip version $zip_version does not match $VERSION" >&2; exit 1; }
+          codesign --verify --strict "$WORK_DIR/zip/Knobby.app"
 
           mkdir -p "$dmg_mount"
-          hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$dmg_mount" "$work/Knobby-$VERSION.dmg" >/dev/null
+          hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$dmg_mount" "$WORK_DIR/Knobby-$VERSION.dmg" >/dev/null
           dmg_mounted=1
-          dmg_plist="$dmg_mount/Knobby.app/Contents/Info.plist"
-          [[ -f "$dmg_plist" ]] || { echo "Knobby.app/Contents/Info.plist missing from dmg" >&2; exit 1; }
-          dmg_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$dmg_plist")"
-          [[ "$dmg_version" == "$VERSION" ]] || { echo "DMG version $dmg_version does not match $VERSION" >&2; exit 1; }
+
+          [[ -d "$dmg_mount/Knobby.app" && ! -L "$dmg_mount/Knobby.app" ]] || {
+            echo "Knobby.app in DMG is missing or not a real directory" >&2
+            exit 1
+          }
+          [[ -L "$dmg_mount/Applications" ]] || {
+            echo "Applications in DMG is missing or not a symlink" >&2
+            exit 1
+          }
+          apps_target="$(readlink "$dmg_mount/Applications")"
+          [[ "$apps_target" == "/Applications" ]] || {
+            echo "Applications symlink points to $apps_target (expected /Applications)" >&2
+            exit 1
+          }
+
+          # Only Knobby.app and Applications belong at the top level of the disk image.
+          unexpected=()
+          while IFS= read -r -d '' entry; do
+            name="${entry#"$dmg_mount/"}"
+            case "$name" in
+              Knobby.app|Applications) ;;
+              *) unexpected+=("$name") ;;
+            esac
+          done < <(find "$dmg_mount" -mindepth 1 -maxdepth 1 -print0)
+          if (( ${#unexpected[@]} > 0 )); then
+            printf 'Unexpected top-level entry in DMG: %s\n' "${unexpected[@]}" >&2
+            exit 1
+          fi
+
+          # Check file types and permissions alongside diff, which compares only contents.
+          diff -r --no-dereference "$WORK_DIR/zip/Knobby.app" "$dmg_mount/Knobby.app"
+          zip_modes="$(cd "$WORK_DIR/zip" && find Knobby.app -exec stat -f '%Sp %N' {} + | LC_ALL=C sort)"
+          dmg_modes="$(cd "$dmg_mount" && find Knobby.app -exec stat -f '%Sp %N' {} + | LC_ALL=C sort)"
+          [[ "$zip_modes" == "$dmg_modes" ]] || {
+            echo "File types or permissions differ between zip and DMG:" >&2
+            diff -u <(printf '%s\n' "$zip_modes") <(printf '%s\n' "$dmg_modes") >&2 || true
+            exit 1
+          }
+          codesign --verify --strict "$dmg_mount/Knobby.app"
+
           hdiutil detach -quiet "$dmg_mount"
           dmg_mounted=0
 
+      # Confirm the draft still matches what was verified before and after publishing by release id.
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ inputs.version }}
+          COMMIT: ${{ inputs.commit }}
+          RELEASE_ID: ${{ steps.download.outputs.release_id }}
+          EXPECTED_ASSETS: ${{ steps.download.outputs.assets_manifest }}
         run: |
           set -euo pipefail
-          gh release edit "v$VERSION" --draft=false --latest
+          tag="v$VERSION"
+          [[ "$RELEASE_ID" =~ ^[0-9]+$ ]] || { echo "Unexpected release id: $RELEASE_ID" >&2; exit 1; }
+          [[ -n "$EXPECTED_ASSETS" ]] || { echo "Missing expected assets manifest" >&2; exit 1; }
+
+          verify_release() {
+            local json="$1"
+            local expected_draft="$2"
+            jq -e \
+              --argjson id "$RELEASE_ID" \
+              --arg tag "$tag" \
+              --arg commit "$COMMIT" \
+              --argjson draft "$expected_draft" \
+              --argjson expected_assets "$EXPECTED_ASSETS" '
+              .id == $id
+              and .tag_name == $tag
+              and .draft == $draft
+              and .target_commitish == $commit
+              and (.assets | all((.id | type == "number") and (.state == "uploaded") and ((.digest // "") | test("^sha256:[0-9a-f]{64}$"))))
+              and ([.assets | sort_by(.name)[] | {name, id, digest}] == $expected_assets)
+            ' <<< "$json" >/dev/null
+          }
+
+          before="$(gh api "repos/$GH_REPO/releases/$RELEASE_ID")"
+          verify_release "$before" true || {
+            echo "Draft release $RELEASE_ID changed before publish" >&2
+            exit 1
+          }
+
+          gh api -X PATCH "repos/$GH_REPO/releases/$RELEASE_ID" \
+            -F draft=false \
+            -f make_latest=true >/dev/null
+
+          after="$(gh api "repos/$GH_REPO/releases/$RELEASE_ID")"
+          verify_release "$after" false || {
+            echo "Published release $RELEASE_ID differs from verified draft" >&2
+            exit 1
+          }
