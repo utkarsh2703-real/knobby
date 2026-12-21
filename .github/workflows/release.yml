@@ -1,0 +1,144 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version number (for example 0.3.0)
+        required: true
+        type: string
+      commit:
+        description: Full commit SHA on main
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: macos-15
+    permissions:
+      contents: read
+    steps:
+      - name: Validate inputs
+        env:
+          VERSION: ${{ inputs.version }}
+          COMMIT: ${{ inputs.commit }}
+          EXPECTED_SHA: ${{ github.sha }}
+          WORKFLOW_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid version: $VERSION" >&2; exit 1; }
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid commit: $COMMIT" >&2; exit 1; }
+          [[ "$WORKFLOW_REF" == "refs/heads/main" ]] || { echo "Release workflow must run from main" >&2; exit 1; }
+          [[ "$COMMIT" == "$EXPECTED_SHA" ]] || { echo "Commit $COMMIT does not match $EXPECTED_SHA" >&2; exit 1; }
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Run tests
+        run: make test
+
+  publish:
+    needs: check
+    runs-on: macos-15
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - name: Validate inputs
+        env:
+          VERSION: ${{ inputs.version }}
+          COMMIT: ${{ inputs.commit }}
+          EXPECTED_SHA: ${{ github.sha }}
+          WORKFLOW_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid version: $VERSION" >&2; exit 1; }
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid commit: $COMMIT" >&2; exit 1; }
+          [[ "$WORKFLOW_REF" == "refs/heads/main" ]] || { echo "Release workflow must run from main" >&2; exit 1; }
+          [[ "$COMMIT" == "$EXPECTED_SHA" ]] || { echo "Commit $COMMIT does not match $EXPECTED_SHA" >&2; exit 1; }
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      # A token with only contents: read cannot see drafts, so draft checks happen here after approval.
+      - name: Verify draft release and assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+
+          release_json="$(gh api "repos/$GH_REPO/releases" --paginate | jq -s --arg tag "$tag" 'add // [] | map(select(.tag_name == $tag))')"
+          count="$(jq 'length' <<< "$release_json")"
+          [[ "$count" == "1" ]] || { echo "Expected 1 release for $tag, found $count" >&2; exit 1; }
+
+          is_draft="$(jq -r '.[0].draft' <<< "$release_json")"
+          [[ "$is_draft" == "true" ]] || { echo "Release $tag is not a draft" >&2; exit 1; }
+
+          target="$(jq -r '.[0].target_commitish' <<< "$release_json")"
+          [[ "$target" == "$COMMIT" ]] || { echo "Release target $target does not match $COMMIT" >&2; exit 1; }
+
+          expected_assets="$(jq -nc --arg v "$VERSION" '["Knobby-\($v).dmg", "Knobby-\($v).zip", "Knobby-\($v).zip.sig"] | sort')"
+          actual_assets="$(jq -c '.[0].assets | map(.name) | sort' <<< "$release_json")"
+          [[ "$actual_assets" == "$expected_assets" ]] || {
+            echo "Unexpected assets: $actual_assets (expected $expected_assets)" >&2
+            exit 1
+          }
+          jq -e '.[0].assets | all(.state == "uploaded")' <<< "$release_json" >/dev/null || {
+            echo "Not all release assets finished uploading" >&2
+            exit 1
+          }
+
+          work="$(mktemp -d)"
+          dmg_mount="$work/dmg"
+          dmg_mounted=0
+          cleanup() {
+            if [[ "$dmg_mounted" == "1" ]]; then
+              hdiutil detach -quiet "$dmg_mount" || hdiutil detach -force -quiet "$dmg_mount" || true
+            fi
+            rm -rf "$work"
+          }
+          trap cleanup EXIT
+
+          while IFS=$'\t' read -r asset_id asset_name; do
+            [[ "$asset_id" =~ ^[0-9]+$ ]] || { echo "Unexpected asset id: $asset_id" >&2; exit 1; }
+            gh api -H 'Accept: application/octet-stream' "repos/$GH_REPO/releases/assets/$asset_id" > "$work/$asset_name"
+          done < <(jq -r '.[0].assets[] | "\(.id)\t\(.name)"' <<< "$release_json")
+
+          swiftc -parse-as-library Sources/KnobbyCore/Update.swift Scripts/verify-update.swift -o "$work/verify-update"
+          "$work/verify-update" "$work/Knobby-$VERSION.zip" "$work/Knobby-$VERSION.zip.sig" Resources/Info.plist
+
+          mkdir -p "$work/zip"
+          ditto -x -k "$work/Knobby-$VERSION.zip" "$work/zip"
+          zip_plist="$work/zip/Knobby.app/Contents/Info.plist"
+          [[ -f "$zip_plist" ]] || { echo "Knobby.app/Contents/Info.plist missing from zip" >&2; exit 1; }
+          zip_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$zip_plist")"
+          [[ "$zip_version" == "$VERSION" ]] || { echo "Zip version $zip_version does not match $VERSION" >&2; exit 1; }
+
+          mkdir -p "$dmg_mount"
+          hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$dmg_mount" "$work/Knobby-$VERSION.dmg" >/dev/null
+          dmg_mounted=1
+          dmg_plist="$dmg_mount/Knobby.app/Contents/Info.plist"
+          [[ -f "$dmg_plist" ]] || { echo "Knobby.app/Contents/Info.plist missing from dmg" >&2; exit 1; }
+          dmg_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$dmg_plist")"
+          [[ "$dmg_version" == "$VERSION" ]] || { echo "DMG version $dmg_version does not match $VERSION" >&2; exit 1; }
+          hdiutil detach -quiet "$dmg_mount"
+          dmg_mounted=0
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          gh release edit "v$VERSION" --draft=false --latest
