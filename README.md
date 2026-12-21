@@ -4,9 +4,9 @@
 
 A little tomato-red player in your menu bar that gives every app its own volume. Turn Discord down and YouTube up, or keep a video loud during a FaceTime call.
 
-| Music | Video | Call |
-|---|---|---|
-| ![The ghost dancing under a disco ball](Docs/music.png) | ![The ghost watching a laptop at its desk](Docs/video.png) | ![Two ghosts talking on the phone](Docs/call.png) |
+| Music | Video | Call | Tone |
+|---|---|---|---|
+| ![The ghost dancing under a disco ball](Docs/music.png) | ![The ghost watching a laptop at its desk](Docs/video.png) | ![Two ghosts talking on the phone](Docs/call.png) | ![The tape shelf open on Bass for Spotify](Docs/tone.png) |
 
 - **Every app that plays sound shows up by itself.** Set each one from 0% to 150%. 100% leaves the app's volume untouched.
 - **The Mac row** is your Mac's own volume.
