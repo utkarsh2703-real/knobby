@@ -46,9 +46,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The menu is attached only while open, or it would also open on a left click.
     private func showMenu() {
         let menu = NSMenu()
+        let login = NSMenuItem(title: "Open at Login", action: #selector(toggleLoginItem), keyEquivalent: "")
+        login.target = self
+        login.state = LoginItem.isEnabled ? .on : .off
+        menu.addItem(login)
+        menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Knobby", action: #selector(NSApplication.terminate), keyEquivalent: "q")
         statusItem?.menu = menu
         statusItem?.button?.performClick(nil)
         statusItem?.menu = nil
+    }
+
+    @objc private func toggleLoginItem() {
+        LoginItem.toggle()
     }
 }

@@ -25,6 +25,8 @@ These shortcuts change the selected row from any app, even while Knobby is close
 | ⌃⌥⌘↓ | Volume down 5% |
 | ⌃⌥⌘M | Mute or unmute |
 
+Right-click Knobby's menu bar icon and choose **Open at Login** to start it with your Mac.
+
 ## Privacy
 
 Knobby passes sound through to change its volume and tone. It never records it, saves it or sends it anywhere. It goes online only to check GitHub for a new version once a day.
