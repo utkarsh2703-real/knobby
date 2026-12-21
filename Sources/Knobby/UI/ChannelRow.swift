@@ -17,7 +17,9 @@ struct ChannelRow: View {
     @State private var dragStartPercent: Int?
     @State private var isDragging = false
 
+    private static let stickerInset: CGFloat = 8
     private let cornerRadius: CGFloat = 10
+    private var stickerSize: CGFloat { isSelected ? 34 : 28 }
     private var maximum: Double { Double(channel.maximum) }
 
     var body: some View {
@@ -57,6 +59,10 @@ struct ChannelRow: View {
                     .mask(alignment: .leading) {
                         Rectangle().frame(width: fillWidth)
                     }
+
+                AppSticker(kind: channel.kind, id: channel.id, size: stickerSize)
+                    .padding(.leading, Self.stickerInset)
+                    .allowsHitTesting(false)
             }
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .overlay {
@@ -129,7 +135,8 @@ struct ChannelRow: View {
         }
         .font(Theme.rounded(isSelected ? 19 : 16, weight: .heavy))
         .foregroundStyle(color)
-        .padding(.horizontal, 14)
+        .padding(.leading, Self.stickerInset + stickerSize + 9)
+        .padding(.trailing, 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .allowsHitTesting(false)
     }
