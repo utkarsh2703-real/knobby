@@ -31,6 +31,8 @@ enum Theme {
     static let tapeSheen = Color(red: 0x6D / 255, green: 0x60 / 255, blue: 0x58 / 255)
 
     // MARK: Ghost
+    static let girlfriend = Color(red: 0xFF / 255, green: 0xD6 / 255, blue: 0xCB / 255)
+    static let phone = Color(red: 0xFF / 255, green: 0xC0 / 255, blue: 0x4D / 255)
     static let cheek = Color(red: 0xFF / 255, green: 0xAB / 255, blue: 0x93 / 255)
 
     // MARK: Layout

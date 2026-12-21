@@ -1,8 +1,15 @@
 import SwiftUI
 
-/// Draws the ghost mascot using `Canvas`, matching the SVG in Design/reference.html.
+/// Draws a ghost using `Canvas`, matching the SVG in Design/reference.html.
 struct GhostView: View {
+    enum Character { case mascot, girlfriend }
+
     let pose: GhostPose
+    var character = Character.mascot
+
+    private var bodyColor: Color { character == .mascot ? Theme.cream : Theme.girlfriend }
+    /// The side facing the other ghost: they stand mascot left, girlfriend right.
+    private var inward: Double { character == .mascot ? 1 : -1 }
 
     var body: some View {
         Canvas { context, size in
@@ -12,8 +19,11 @@ struct GhostView: View {
             context.scaleBy(x: scaleX, y: scaleY)
 
             let t = pose.animationTime
-            let loudness = min(1.3, pose.loudness)
-            let isLoud = pose.loudness > 1.0
+            // On the phone the mouth follows the conversation instead of the music.
+            let loudness = pose.isOnPhone
+                ? (pose.isTalking ? 0.35 + 0.4 * abs(sin(t * 9)) : 0)
+                : min(1.3, pose.loudness)
+            let isLoud = !pose.isOnPhone && pose.loudness > 1.0
             let isSleeping = pose.expression == .sleeping
             let isStraining = pose.expression == .straining
             let beat = isSleeping ? 0 : abs(sin(t * (isLoud ? 8 : 4.5))) * min(1, pose.loudness)
@@ -38,8 +48,8 @@ struct GhostView: View {
             let armLift = isSleeping ? 10 : -loudness * 16 - beat * 8
 
             if pose.grip < 0.5 {
-                drawArm(in: &bodyContext, side: -1, armLift: armLift)
-                drawArm(in: &bodyContext, side: 1, armLift: armLift)
+                drawArm(in: &bodyContext, side: inward, armLift: armLift)
+                if !pose.isOnPhone { drawArm(in: &bodyContext, side: -inward, armLift: armLift) }
             }
 
             drawBodySheet(in: &bodyContext, time: t)
@@ -47,10 +57,17 @@ struct GhostView: View {
             drawEye(in: &bodyContext, x: 11, time: t, isSleeping: isSleeping, isStraining: isStraining)
             drawMouth(in: &bodyContext, loudness: loudness, beat: beat, isSleeping: isSleeping, isStraining: isStraining)
             drawCheeks(in: &bodyContext)
-            drawHeadphones(in: &bodyContext)
+            switch character {
+            case .mascot:
+                // The headphones come off to make room for the phone.
+                if !pose.isOnPhone { drawHeadphones(in: &bodyContext) }
+            case .girlfriend:
+                drawLashes(in: &bodyContext)
+                drawBow(in: &bodyContext)
+            }
 
-            if pose.hasCallMic {
-                drawMicrophone(in: &bodyContext)
+            if pose.isOnPhone {
+                drawPhone(in: &bodyContext)
             }
 
             if pose.grip >= 0.5 {
@@ -58,7 +75,10 @@ struct GhostView: View {
                 drawArm(in: &bodyContext, side: pose.direction, armLift: armLift)
             }
 
-            if !pose.isAtBar && (isSleeping || !pose.hasCallMic) {
+            if pose.isOnPhone {
+                // One set of hearts between them is enough.
+                if character == .girlfriend { drawHearts(in: &context, time: t) }
+            } else if !pose.isAtBar {
                 drawFloatingSymbols(in: &context, time: t, loudness: loudness, isLoud: isLoud, isSleeping: isSleeping)
             }
         }
@@ -84,7 +104,7 @@ struct GhostView: View {
         )
 
         context.stroke(path, with: .color(Theme.screen), style: StrokeStyle(lineWidth: 13, lineCap: .round, lineJoin: .round))
-        context.stroke(path, with: .color(Theme.cream), style: StrokeStyle(lineWidth: 8.5, lineCap: .round, lineJoin: .round))
+        context.stroke(path, with: .color(bodyColor), style: StrokeStyle(lineWidth: 8.5, lineCap: .round, lineJoin: .round))
     }
 
     private func drawBodySheet(in context: inout GraphicsContext, time: Double) {
@@ -108,7 +128,7 @@ struct GhostView: View {
         path.closeSubpath()
 
         context.stroke(path, with: .color(Theme.screen), style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
-        context.fill(path, with: .color(Theme.cream))
+        context.fill(path, with: .color(bodyColor))
     }
 
     private func drawEye(
@@ -147,7 +167,7 @@ struct GhostView: View {
 
         let isBlinking = (time + 1).truncatingRemainder(dividingBy: 3.4) < 0.12
         let blinkScale = isBlinking ? 0.1 : 1.0
-        let lookOffset = pose.isAtBar ? pose.direction * 2.2 : 1.6
+        let lookOffset = pose.isAtBar ? pose.direction * 2.2 : (pose.isOnPhone ? inward * 2.4 : 1.6)
 
         let outerRect = CGRect(
             x: x - 6,
@@ -191,6 +211,14 @@ struct GhostView: View {
             return
         }
 
+        if pose.isOnPhone, !pose.isTalking {
+            var smile = Path()
+            smile.move(to: CGPoint(x: -5, y: 0))
+            smile.addQuadCurve(to: CGPoint(x: 5, y: 0), control: CGPoint(x: 0, y: 7))
+            context.stroke(smile, with: .color(Theme.screen), style: stroke)
+            return
+        }
+
         let rx = 3.5 + loudness * 3
         let ry = 2 + loudness * 5 + beat * 4
         let mouthRect = CGRect(x: -rx, y: 2 - ry, width: rx * 2, height: ry * 2)
@@ -227,14 +255,68 @@ struct GhostView: View {
         }
     }
 
-    private func drawMicrophone(in context: inout GraphicsContext) {
-        var boom = Path()
-        boom.move(to: CGPoint(x: -30, y: 3))
-        boom.addQuadCurve(to: CGPoint(x: -12, y: 11), control: CGPoint(x: -27, y: 13))
-        context.stroke(boom, with: .color(Theme.tomato), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+    private func drawLashes(in context: inout GraphicsContext) {
+        var lashes = Path()
+        for side in [-1.0, 1.0] {
+            lashes.move(to: CGPoint(x: side * 16, y: -17))
+            lashes.addLine(to: CGPoint(x: side * 20.5, y: -20))
+            lashes.move(to: CGPoint(x: side * 17, y: -13))
+            lashes.addLine(to: CGPoint(x: side * 22, y: -14))
+        }
+        context.stroke(lashes, with: .color(Theme.screen), style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+    }
 
-        let tip = CGRect(x: -14.5, y: 8, width: 7, height: 6)
-        context.fill(Path(ellipseIn: tip), with: .color(Theme.tomato))
+    private func drawBow(in context: inout GraphicsContext) {
+        var bow = context
+        bow.translateBy(x: -13, y: -36)
+        bow.rotate(by: .degrees(-18))
+
+        for side in [-1.0, 1.0] {
+            var loop = Path()
+            loop.move(to: .zero)
+            loop.addQuadCurve(to: CGPoint(x: side * 17, y: -10), control: CGPoint(x: side * 8, y: -13))
+            loop.addQuadCurve(to: CGPoint(x: side * 17, y: 9), control: CGPoint(x: side * 21, y: 0))
+            loop.addQuadCurve(to: .zero, control: CGPoint(x: side * 8, y: 11))
+            bow.fill(loop, with: .color(Theme.tomato))
+            bow.stroke(loop, with: .color(Theme.screen), style: StrokeStyle(lineWidth: 2.5, lineJoin: .round))
+        }
+        let knot = Path(ellipseIn: CGRect(x: -5, y: -5.5, width: 10, height: 11))
+        bow.fill(knot, with: .color(Theme.highlight))
+        bow.stroke(knot, with: .color(Theme.screen), lineWidth: 2.5)
+    }
+
+    /// An old-fashioned handset held to the outer ear, with the arm that holds it.
+    private func drawPhone(in context: inout GraphicsContext) {
+        let side = -inward
+        var handle = Path()
+        handle.move(to: CGPoint(x: side * 29, y: -23))
+        handle.addQuadCurve(to: CGPoint(x: side * 24, y: 9), control: CGPoint(x: side * 49, y: -5))
+        let caps = [CGPoint(x: side * 28, y: -22), CGPoint(x: side * 23, y: 8)].map { center in
+            Path(ellipseIn: CGRect(x: center.x - 6, y: center.y - 6, width: 12, height: 12))
+        }
+
+        context.stroke(handle, with: .color(Theme.screen), style: StrokeStyle(lineWidth: 11, lineCap: .round))
+        for cap in caps { context.stroke(cap, with: .color(Theme.screen), lineWidth: 4) }
+        context.stroke(handle, with: .color(Theme.phone), style: StrokeStyle(lineWidth: 6.5, lineCap: .round))
+        for cap in caps { context.fill(cap, with: .color(Theme.phone)) }
+
+        var arm = Path()
+        arm.move(to: CGPoint(x: side * 25, y: 19))
+        arm.addQuadCurve(to: CGPoint(x: side * 38, y: -3), control: CGPoint(x: side * 41, y: 16))
+        context.stroke(arm, with: .color(Theme.screen), style: StrokeStyle(lineWidth: 12, lineCap: .round))
+        context.stroke(arm, with: .color(bodyColor), style: StrokeStyle(lineWidth: 8, lineCap: .round))
+    }
+
+    /// Hearts rising from between the two ghosts.
+    private func drawHearts(in context: inout GraphicsContext, time: Double) {
+        for i in 0..<2 {
+            let phase = (time * 0.4 + Double(i) / 2).truncatingRemainder(dividingBy: 1)
+            let heart = Text("♥")
+                .font(Theme.rounded(12 + phase * 6, weight: .heavy))
+                .foregroundColor(Theme.tomato.opacity(sin(phase * .pi)))
+            let x = -50 + sin(time * 2 + Double(i) * 2) * 3
+            context.draw(heart, at: CGPoint(x: x, y: -14 - phase * 28), anchor: .center)
+        }
     }
 
     private func drawFloatingSymbols(

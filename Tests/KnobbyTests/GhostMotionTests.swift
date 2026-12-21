@@ -4,12 +4,11 @@ import Testing
 
 private let listBounds = CGRect(x: 8, y: 100, width: 312, height: 238)
 
-private func row(_ id: String, target: Double, index: Int, isOnCall: Bool = false) -> GhostRowInput {
+private func row(_ id: String, target: Double, index: Int) -> GhostRowInput {
     GhostRowInput(
         id: id,
         targetPercent: target,
-        frame: CGRect(x: 8, y: 100 + CGFloat(index) * 45, width: 312, height: 40),
-        isOnCall: isOnCall
+        frame: CGRect(x: 8, y: 100 + CGFloat(index) * 45, width: 312, height: 40)
     )
 }
 
@@ -98,18 +97,18 @@ private func input(
         #expect(motion.pose.expression == .straining)
     }
 
-    @Test func callModeVisitsMultipleBarsInTurnAndShowsMicrophone() {
+    @Test func callModeVisitsMultipleBarsInTurnThenPicksUpThePhone() {
         var motion = GhostMotion()
         let initial = [
             row("chrome", target: 100, index: 0),
-            row("discord", target: 60, index: 1, isOnCall: true),
+            row("discord", target: 60, index: 1),
             row("spotify", target: 90, index: 2),
         ]
         motion.step(input(rows: initial))
 
         let ducked = [
             row("chrome", target: 35, index: 0),
-            row("discord", target: 110, index: 1, isOnCall: true),
+            row("discord", target: 110, index: 1),
             row("spotify", target: 35, index: 2),
         ]
         for _ in 0..<240 {
@@ -119,7 +118,7 @@ private func input(
         #expect(abs((motion.displayedPercents["chrome"] ?? -1) - 35) < 0.5)
         #expect(abs((motion.displayedPercents["discord"] ?? -1) - 110) < 0.5)
         #expect(abs((motion.displayedPercents["spotify"] ?? -1) - 35) < 0.5)
-        #expect(motion.pose.hasCallMic)
+        #expect(motion.pose.isOnPhone)
     }
 
     @Test func reduceMotionJumpsBarsImmediatelyAndKeepsGhostStill() {

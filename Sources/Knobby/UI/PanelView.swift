@@ -34,6 +34,7 @@ struct PanelView: View {
                 channels: model.mixer.channels,
                 selected: model.mixer.selected,
                 isAudioBlocked: model.isAudioBlocked,
+                isCallModeOn: model.mixer.isCallModeOn,
                 stage: stage,
                 reduceMotion: reduceMotion,
                 onSelect: { model.select($0) },
@@ -123,7 +124,6 @@ struct PanelView: View {
                 id: channel.id,
                 targetPercent: Double(channel.volume.percent),
                 frame: rowFrames[channel.id] ?? CGRect(x: 8, y: 120, width: 312, height: 40),
-                isOnCall: channel.isOnCall,
                 maximum: Double(channel.maximum),
                 isApp: channel.kind == .app
             )

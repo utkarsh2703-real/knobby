@@ -6,7 +6,6 @@ struct GhostRowInput: Equatable, Sendable {
     let id: String
     let targetPercent: Double
     let frame: CGRect
-    let isOnCall: Bool
     /// The percent at which the bar is full.
     var maximum: Double = 150
     /// False for the Mac's own row, which makes no sound by itself.
@@ -35,7 +34,9 @@ struct GhostPose: Equatable, Sendable {
     var expression: GhostExpression = .sleeping
     var isAtBar = false
     var isGripping = false
-    var hasCallMic = false
+    var isOnPhone = false
+    /// While on the phone, whose turn it is to speak.
+    var isTalking = false
     var grip: Double = 0
     var leanDegrees: Double = 0
     var direction: Double = 1
@@ -57,6 +58,7 @@ struct GhostMotion: Equatable, Sendable {
     private(set) var pose = GhostPose()
     private(set) var displayedPercents: [String: Double] = [:]
     private(set) var reelAngle: Double = 0
+    private(set) var companion = CallCompanion()
 
     private var activeId: String?
     private var direction: Double = 1
@@ -75,6 +77,7 @@ struct GhostMotion: Equatable, Sendable {
         guard !input.reduceMotion else { return false }
 
         if !Self.audibleRows(input).isEmpty { return true }
+        if input.isCallModeOn || companion.presence > 0 { return true }
         // One more step is needed to fall asleep after the last app stops.
         if pose.expression != .sleeping { return true }
 
@@ -128,6 +131,9 @@ struct GhostMotion: Equatable, Sendable {
         // Frame-rate independent smoothing normalized to 60 fps.
         let frames = clampedDt * 60
         let k = 1 - pow(0.78, frames)
+
+        companion.step(isCallModeOn: input.isCallModeOn, time: clock, smoothing: k * 0.5)
+        let restingPlace = companion.mascotHome(usual: home)
 
         var targeting = false
         var holding = false
@@ -192,18 +198,18 @@ struct GhostMotion: Equatable, Sendable {
             position.y += (gripPoint.y - 9 - position.y) * follow
             scale += (0.7 - scale) * k
         } else {
-            position.x += (home.x - position.x) * k * 0.6
-            position.y += (home.y - position.y) * k * 0.6
-            scale += (1 - scale) * k * 0.6
+            position.x += (restingPlace.x - position.x) * k * 0.6
+            position.y += (restingPlace.y - position.y) * k * 0.6
+            scale += (companion.mascotScale - scale) * k * 0.6
         }
 
         let audibleRows = Self.audibleRows(input)
         let maxLoud = audibleRows
             .map { displayedPercents[$0.id] ?? $0.targetPercent }
             .max() ?? 0
-        let isSleeping = audibleRows.isEmpty && !targeting
+        // Nobody sleeps during a phone call.
+        let isSleeping = audibleRows.isEmpty && !targeting && !input.isCallModeOn
         let isStraining = holding && (!pending.isEmpty || input.draggedId != nil)
-        let hasCallMic = input.isCallModeOn && audibleRows.contains(where: \.isOnCall)
 
         grip += ((holding ? 1 : 0) - grip) * k
         lean += ((isStraining ? direction * 15 : 0) - lean) * k
@@ -212,7 +218,8 @@ struct GhostMotion: Equatable, Sendable {
             expression: isSleeping ? .sleeping : (isStraining ? .straining : .idle),
             isAtBar: targeting,
             isGripping: holding,
-            hasCallMic: hasCallMic,
+            isOnPhone: input.isCallModeOn && !targeting,
+            isTalking: CallCompanion.isMascotTalking(at: clock),
             grip: grip,
             leanDegrees: lean,
             direction: direction,
@@ -243,20 +250,21 @@ struct GhostMotion: Equatable, Sendable {
         }
         activeId = nil
         restElapsed = 0
-        position = home
-        scale = 1
+        companion.step(isCallModeOn: input.isCallModeOn, time: 0, smoothing: 1)
+        position = companion.mascotHome(usual: home)
+        scale = companion.mascotScale
         grip = 0
         lean = 0
 
         let audibleRows = Self.audibleRows(input)
         let maxLoud = audibleRows.map(\.targetPercent).max() ?? 0
-        let hasCallMic = input.isCallModeOn && audibleRows.contains(where: \.isOnCall)
 
         pose = GhostPose(
-            expression: audibleRows.isEmpty ? .sleeping : .idle,
+            expression: audibleRows.isEmpty && !input.isCallModeOn ? .sleeping : .idle,
             isAtBar: false,
             isGripping: false,
-            hasCallMic: hasCallMic,
+            isOnPhone: input.isCallModeOn,
+            isTalking: true,
             grip: 0,
             leanDegrees: 0,
             direction: 1,

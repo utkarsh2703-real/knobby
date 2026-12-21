@@ -9,6 +9,7 @@ final class GhostStage {
     private(set) var position = GhostMotion.defaultHome
     private(set) var scale = 1.0
     private(set) var reelAngle = 0.0
+    private(set) var companion = CallCompanion()
     private(set) var displayedPercents: [String: Double] = [:]
 
     @ObservationIgnored private var motion = GhostMotion()
@@ -24,6 +25,8 @@ final class GhostStage {
         if position != motion.position { position = motion.position }
         if scale != motion.scale { scale = motion.scale }
         if reelAngle != motion.reelAngle { reelAngle = motion.reelAngle }
+        // Her pose keeps changing even while she is away, so skip it then.
+        if motion.companion.presence > 0 || companion.presence > 0 { companion = motion.companion }
         if displayedPercents != motion.displayedPercents { displayedPercents = motion.displayedPercents }
     }
 }
@@ -51,14 +54,21 @@ struct GhostClock: View {
     }
 }
 
-/// The ghost, placed where the stage says.
+/// The ghost, and the girlfriend during calls, placed where the stage says.
 struct GhostLayer: View {
     let stage: GhostStage
 
     var body: some View {
-        GhostView(pose: stage.pose)
-            .scaleEffect(stage.scale)
-            .position(stage.position)
-            .allowsHitTesting(false)
+        ZStack {
+            if stage.companion.presence > 0 {
+                GhostView(pose: stage.companion.pose, character: .girlfriend)
+                    .scaleEffect(stage.companion.scale)
+                    .position(stage.companion.position)
+            }
+            GhostView(pose: stage.pose)
+                .scaleEffect(stage.scale)
+                .position(stage.position)
+        }
+        .allowsHitTesting(false)
     }
 }
