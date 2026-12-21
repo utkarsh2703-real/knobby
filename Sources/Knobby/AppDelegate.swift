@@ -11,7 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: "recordingtape", accessibilityDescription: "Knobby")
+        item.button?.image = MenuBarIcon.image
         item.button?.target = self
         item.button?.action = #selector(clickedIcon)
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
