@@ -34,6 +34,8 @@ enum Theme {
     static let girlfriend = Color(red: 0xFF / 255, green: 0xD6 / 255, blue: 0xCB / 255)
     static let phone = Color(red: 0xFF / 255, green: 0xC0 / 255, blue: 0x4D / 255)
     static let discoBlue = Color(red: 0x6F / 255, green: 0xC7 / 255, blue: 0xE8 / 255)
+    static let videoRed = Color(red: 0xF0 / 255, green: 0x14 / 255, blue: 0x2F / 255)
+    static let pageGray = Color(red: 0xE4 / 255, green: 0xE2 / 255, blue: 0xDF / 255)
     static let wood = Color(red: 0xB8 / 255, green: 0x74 / 255, blue: 0x48 / 255)
     static let woodShade = Color(red: 0x84 / 255, green: 0x4C / 255, blue: 0x2C / 255)
     static let cheek = Color(red: 0xFF / 255, green: 0xAB / 255, blue: 0x93 / 255)

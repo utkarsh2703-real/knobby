@@ -3,6 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleExecutable</key><string>Knobby</string>
+	<key>CFBundleIconFile</key><string>AppIcon</string>
 	<key>CFBundleIdentifier</key><string>com.knobby.app</string>
 	<key>CFBundleName</key><string>Knobby</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
