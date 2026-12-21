@@ -39,8 +39,8 @@ struct GhostPose: Equatable, Sendable {
     var isOnPhone = false
     /// While on the phone, whose turn it is to speak.
     var isTalking = false
-    /// Eating popcorn in front of the laptop.
-    var isWatching = false
+    /// 0 facing us, 1 with its back to us to watch the laptop.
+    var facingAway: Double = 0
     /// How much of the dance shows, from 0 to 1.
     var dance: Double = 0
     var grip: Double = 0
@@ -54,9 +54,11 @@ struct GhostPose: Equatable, Sendable {
 /// Sound changes immediately in `MixerModel`; only the drawn bar waits for the ghost to pull it.
 struct GhostMotion: Equatable, Sendable {
     static let defaultHome = CGPoint(x: 64, y: 54)
-    /// Where the ghost rests, and its size, with the girlfriend or the laptop beside it.
-    private static let sharedHome = CGPoint(x: 46, y: 56)
-    private static let sharedScale = 0.76
+    /// Where the ghost rests, and its size, next to the girlfriend and at the desk.
+    private static let callHome = CGPoint(x: 46, y: 56)
+    private static let callScale = 0.76
+    private static let deskHome = CGPoint(x: 54, y: 57)
+    private static let deskScale = 0.72
     private static let arrivalDistance: Double = 13
     private static let settleThreshold: Double = 0.3
     private static let lingerDuration: Double = 0.65
@@ -68,7 +70,8 @@ struct GhostMotion: Equatable, Sendable {
     private(set) var displayedPercents: [String: Double] = [:]
     private(set) var reelAngle: Double = 0
     private(set) var companion = CallCompanion()
-    private(set) var laptop = Laptop()
+    private(set) var laptop = StageProp()
+    private(set) var disco = StageProp()
 
     private var activeId: String?
     private var direction: Double = 1
@@ -76,6 +79,7 @@ struct GhostMotion: Equatable, Sendable {
     private var grip: Double = 0
     private var lean: Double = 0
     private var dance: Double = 0
+    private var facingAway: Double = 0
     private var clock: Double = 0
 
     init(home: CGPoint = GhostMotion.defaultHome) {
@@ -88,7 +92,8 @@ struct GhostMotion: Equatable, Sendable {
         guard !input.reduceMotion else { return false }
 
         if !Self.audibleRows(input).isEmpty { return true }
-        if input.isCallModeOn || companion.presence > 0 || laptop.openness > 0 { return true }
+        if input.isCallModeOn { return true }
+        if companion.presence > 0 || laptop.presence > 0 || disco.presence > 0 { return true }
         // One more step is needed to fall asleep after the last app stops.
         if pose.expression != .sleeping { return true }
 
@@ -145,7 +150,8 @@ struct GhostMotion: Equatable, Sendable {
 
         let pastime = Self.pastime(input)
         companion.step(isOnCall: pastime == .call, time: clock, smoothing: k * 0.5)
-        laptop.step(isWatching: pastime == .video, smoothing: k * 0.5)
+        laptop.step(isWanted: pastime == .video, smoothing: k * 0.5)
+        disco.step(isWanted: pastime == .music, smoothing: k * 0.4)
 
         var targeting = false
         var holding = false
@@ -225,6 +231,7 @@ struct GhostMotion: Equatable, Sendable {
 
         grip += ((holding ? 1 : 0) - grip) * k
         dance = isSleeping ? 0 : dance + ((pastime == .music && !targeting ? 1 : 0) - dance) * k * 0.6
+        facingAway += ((pastime == .video && !targeting ? 1 : 0) - facingAway) * k * 0.6
         lean += ((isStraining ? direction * 15 : 0) - lean) * k
 
         pose = GhostPose(
@@ -233,7 +240,7 @@ struct GhostMotion: Equatable, Sendable {
             isGripping: holding,
             isOnPhone: pastime == .call && !targeting,
             isTalking: CallCompanion.isMascotTalking(at: clock),
-            isWatching: pastime == .video && !targeting,
+            facingAway: facingAway,
             dance: dance,
             grip: grip,
             leanDegrees: lean,
@@ -256,17 +263,20 @@ struct GhostMotion: Equatable, Sendable {
         input.isCallModeOn ? .call : audibleRows(input).map(\.pastime).max() ?? .other
     }
 
-    /// 0 when the ghost has the space to itself, 1 when it shares it.
-    private var sharing: Double { max(companion.presence, laptop.openness) }
-
     private var restingPosition: CGPoint {
         CGPoint(
-            x: home.x + (Self.sharedHome.x - home.x) * sharing,
-            y: home.y + (Self.sharedHome.y - home.y) * sharing
+            x: blend(home.x, call: Self.callHome.x, desk: Self.deskHome.x),
+            y: blend(home.y, call: Self.callHome.y, desk: Self.deskHome.y)
         )
     }
 
-    private var restingScale: Double { 1 + (Self.sharedScale - 1) * sharing }
+    private var restingScale: Double { blend(1, call: Self.callScale, desk: Self.deskScale) }
+
+    /// Mixes the usual value with those for a call and for the desk, by how much of each is on stage.
+    private func blend(_ usual: Double, call: Double, desk: Double) -> Double {
+        let total = max(1, companion.presence + laptop.presence)
+        return usual + ((call - usual) * companion.presence + (desk - usual) * laptop.presence) / total
+    }
 
     private mutating func syncDisplayedPercents(with rows: [GhostRowInput]) {
         let validIds = Set(rows.map(\.id))
@@ -284,10 +294,12 @@ struct GhostMotion: Equatable, Sendable {
         restElapsed = 0
         let pastime = Self.pastime(input)
         companion.step(isOnCall: pastime == .call, time: 0, smoothing: 1)
-        laptop.step(isWatching: pastime == .video, smoothing: 1)
+        laptop.step(isWanted: pastime == .video, smoothing: 1)
+        disco.step(isWanted: pastime == .music, smoothing: 1)
         position = restingPosition
         scale = restingScale
-        dance = 0
+        dance = pastime == .music ? 1 : 0
+        facingAway = pastime == .video ? 1 : 0
         grip = 0
         lean = 0
 
@@ -300,7 +312,8 @@ struct GhostMotion: Equatable, Sendable {
             isGripping: false,
             isOnPhone: pastime == .call,
             isTalking: true,
-            isWatching: pastime == .video,
+            facingAway: facingAway,
+            dance: dance,
             grip: 0,
             leanDegrees: 0,
             direction: 1,

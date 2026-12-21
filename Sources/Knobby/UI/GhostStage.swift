@@ -10,8 +10,9 @@ final class GhostStage {
     private(set) var scale = 1.0
     private(set) var reelAngle = 0.0
     private(set) var companion = CallCompanion()
-    private(set) var laptop = Laptop()
-    /// True while the girlfriend or the laptop takes up space next to the ghost.
+    private(set) var laptop = StageProp()
+    private(set) var disco = StageProp()
+    /// True while anything takes up space next to the ghost.
     private(set) var isSharingSpace = false
     private(set) var displayedPercents: [String: Double] = [:]
 
@@ -31,7 +32,8 @@ final class GhostStage {
         // Her pose keeps changing even while she is away, so skip it then.
         if motion.companion.presence > 0 || companion.presence > 0 { companion = motion.companion }
         if laptop != motion.laptop { laptop = motion.laptop }
-        let isShared = companion.presence > 0 || laptop.openness > 0
+        if disco != motion.disco { disco = motion.disco }
+        let isShared = companion.presence > 0 || laptop.presence > 0 || disco.presence > 0
         if isSharingSpace != isShared { isSharingSpace = isShared }
         if displayedPercents != motion.displayedPercents { displayedPercents = motion.displayedPercents }
     }
@@ -66,9 +68,13 @@ struct GhostLayer: View {
 
     var body: some View {
         ZStack {
-            if stage.laptop.openness > 0 {
-                LaptopView(openness: stage.laptop.openness, time: stage.pose.animationTime)
-                    .position(Laptop.position)
+            if stage.disco.presence > 0 {
+                DiscoSceneView(presence: stage.disco.presence, time: stage.pose.animationTime)
+                    .position(x: DiscoSceneView.size.width / 2, y: DiscoSceneView.size.height / 2)
+            }
+            if stage.laptop.presence > 0 {
+                DeskView(presence: stage.laptop.presence, time: stage.pose.animationTime)
+                    .position(x: DeskView.size.width / 2, y: DeskView.size.height / 2)
             }
             if stage.companion.presence > 0 {
                 GhostView(pose: stage.companion.pose, character: .girlfriend)
@@ -78,6 +84,10 @@ struct GhostLayer: View {
             GhostView(pose: stage.pose)
                 .scaleEffect(stage.scale)
                 .position(stage.position)
+            if stage.laptop.presence > 0 {
+                ChairView(presence: stage.laptop.presence)
+                    .position(ChairView.position)
+            }
         }
         .allowsHitTesting(false)
     }

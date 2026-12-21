@@ -32,19 +32,21 @@ private func run(_ motion: inout GhostMotion, _ input: GhostMotionInput) {
         var motion = GhostMotion()
         run(&motion, input([.music]))
         #expect(motion.pose.dance > 0.99)
+        #expect(motion.disco.presence == 1)
         run(&motion, input([.other]))
         #expect(motion.pose.dance < 0.01)
+        #expect(motion.disco.presence == 0)
     }
 
     @Test func opensTheLaptopForVideoAndPutsItAway() {
         var motion = GhostMotion()
         run(&motion, input([.music, .video]))
-        #expect(motion.laptop.openness == 1)
-        #expect(motion.pose.isWatching)
+        #expect(motion.laptop.presence == 1)
+        #expect(motion.pose.facingAway > 0.99)
         #expect(motion.pose.dance < 0.01)
 
         run(&motion, input([]))
-        #expect(motion.laptop.openness == 0)
+        #expect(motion.laptop.presence == 0)
         #expect(motion.pose.expression == .sleeping)
         #expect(!motion.needsAnimation(for: input([])))
     }
@@ -54,13 +56,13 @@ private func run(_ motion: inout GhostMotion, _ input: GhostMotionInput) {
         run(&motion, input([.video, .call]))
         #expect(motion.companion.presence == 1)
         #expect(motion.pose.isOnPhone)
-        #expect(motion.laptop.openness == 0)
+        #expect(motion.laptop.presence == 0)
     }
 
     @Test func mutedAppsAreIgnored() {
         var motion = GhostMotion()
         run(&motion, input([.video, .music], percent: 0))
-        #expect(motion.laptop.openness == 0)
+        #expect(motion.laptop.presence == 0)
         #expect(motion.pose.expression == .sleeping)
     }
 
@@ -68,7 +70,7 @@ private func run(_ motion: inout GhostMotion, _ input: GhostMotionInput) {
         var motion = GhostMotion()
         let still = input([.video], reduceMotion: true)
         motion.step(still)
-        #expect(motion.laptop.openness == 1)
+        #expect(motion.laptop.presence == 1)
         #expect(!motion.needsAnimation(for: still))
     }
 
