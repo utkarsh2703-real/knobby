@@ -18,12 +18,13 @@ struct ChannelRow: View {
     @State private var isDragging = false
 
     private let cornerRadius: CGFloat = 10
+    private var maximum: Double { Double(channel.maximum) }
 
     var body: some View {
         GeometryReader { geometry in
             let rowWidth = max(geometry.size.width, 1)
-            let clampedPercent = min(max(displayedPercent, 0), 150)
-            let fillWidth = rowWidth * (clampedPercent / 150)
+            let clampedPercent = min(max(displayedPercent, 0), maximum)
+            let fillWidth = rowWidth * (clampedPercent / maximum)
 
             ZStack(alignment: .leading) {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
@@ -82,9 +83,9 @@ struct ChannelRow: View {
 
                         guard let startPercent = dragStartPercent else { return }
                         let step = NSEvent.modifierFlags.contains(.shift) ? 1.0 : 5.0
-                        let raw = Double(startPercent) + (dx / rowWidth) * 150
+                        let raw = Double(startPercent) + (dx / rowWidth) * maximum
                         let snapped = Int((raw / step).rounded() * step)
-                        let clamped = min(max(snapped, Volume.range.lowerBound), Volume.range.upperBound)
+                        let clamped = min(max(snapped, 0), channel.maximum)
                         if clamped != channel.volume.percent {
                             onVolumeChanged(clamped)
                         }
@@ -108,9 +109,9 @@ struct ChannelRow: View {
         .accessibilityAdjustableAction { direction in
             switch direction {
             case .increment:
-                onVolumeChanged(min(Volume.range.upperBound, channel.volume.percent + 5))
+                onVolumeChanged(min(channel.maximum, channel.volume.percent + 5))
             case .decrement:
-                onVolumeChanged(max(Volume.range.lowerBound, channel.volume.percent - 5))
+                onVolumeChanged(max(0, channel.volume.percent - 5))
             @unknown default:
                 break
             }

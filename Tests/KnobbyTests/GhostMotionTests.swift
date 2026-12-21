@@ -134,4 +134,30 @@ private func input(
         #expect(motion.scale == 1)
         #expect(!motion.needsAnimation(for: changed))
     }
+
+    @Test func macVolumeAloneDoesNotWakeTheGhost() {
+        var motion = GhostMotion()
+        var mac = row("mac", target: 60, index: 0)
+        mac.isApp = false
+        motion.step(input(rows: [mac]))
+        #expect(motion.pose.expression == .sleeping)
+        #expect(!motion.needsAnimation(for: input(rows: [mac])))
+    }
+
+    @Test func sleepsWhenTheMacIsMuted() {
+        var motion = GhostMotion()
+        var mac = row("mac", target: 0, index: 0)
+        mac.isApp = false
+        motion.step(input(rows: [mac, row("chrome", target: 100, index: 1)]))
+        #expect(motion.pose.expression == .sleeping)
+    }
+
+    @Test func fallsAsleepWhenTheLastAppStops() {
+        var motion = GhostMotion()
+        motion.step(input(rows: [row("chrome", target: 100, index: 0)]))
+        let silent = input(selectedId: nil, rows: [])
+        #expect(motion.needsAnimation(for: silent))
+        motion.step(silent)
+        #expect(motion.pose.expression == .sleeping)
+    }
 }

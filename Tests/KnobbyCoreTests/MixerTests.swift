@@ -131,3 +131,57 @@ private func percents(_ mixer: Mixer) -> [String: Int] {
         #expect(percents(mixer)["chrome"] == 0)
     }
 }
+
+@Suite struct MacVolumeTests {
+    private func mixerWithMac(_ apps: PlayingApp...) -> Mixer {
+        var mixer = Mixer()
+        mixer.setMac(MacVolume(percent: 40, isMuted: false))
+        mixer.setPlaying(apps)
+        return mixer
+    }
+
+    @Test func macComesFirstButAnAppIsSelected() {
+        let mixer = mixerWithMac(chrome)
+        #expect(mixer.channels.map(\.id) == [Mixer.macID, "chrome"])
+        #expect(mixer.selected?.id == "chrome")
+        #expect(mixerWithMac().selected?.id == Mixer.macID)
+    }
+
+    @Test func macAndAppVolumesAreIndependent() {
+        var mixer = mixerWithMac(chrome)
+        #expect(percents(mixer) == [Mixer.macID: 40, "chrome": 100])
+        mixer.setVolume(Volume(70), for: Mixer.macID)
+        #expect(percents(mixer) == [Mixer.macID: 70, "chrome": 100])
+        #expect(mixer.appVolumes == ["chrome": .unchanged])
+        #expect(mixer.savedVolumes.isEmpty)
+    }
+
+    @Test func macCannotBeBoosted() {
+        var mixer = mixerWithMac()
+        mixer.setVolume(Volume(150), for: Mixer.macID)
+        #expect(mixer.mac?.percent == 100)
+    }
+
+    @Test func macMutes() {
+        var mixer = mixerWithMac()
+        mixer.toggleMute(Mixer.macID)
+        #expect(percents(mixer) == [Mixer.macID: 0])
+        #expect(mixer.mac == MacVolume(percent: 40, isMuted: true))
+        mixer.setVolume(Volume(30), for: Mixer.macID)
+        #expect(mixer.mac == MacVolume(percent: 30, isMuted: false))
+    }
+
+    @Test func callModeLeavesTheMacAlone() {
+        var mixer = mixerWithMac(chrome, discord)
+        mixer.toggleCallMode()
+        #expect(mixer.mac?.percent == 40)
+    }
+
+    @Test func rowDisappearsWhenTheOutputHasNoVolume() {
+        var mixer = mixerWithMac(chrome)
+        mixer.select(Mixer.macID)
+        mixer.setMac(nil)
+        #expect(mixer.channels.map(\.id) == ["chrome"])
+        #expect(mixer.selected?.id == "chrome")
+    }
+}

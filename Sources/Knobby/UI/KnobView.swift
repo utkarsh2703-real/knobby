@@ -1,10 +1,10 @@
 import AppKit
-import KnobbyCore
 import SwiftUI
 
 /// Tactile rotary volume knob with a spinning tape reel, tick marks, and 0/50/100/150 labels.
 struct KnobView: View {
     let volume: Int
+    let maximum: Int
     let stage: GhostStage
     let isEnabled: Bool
     let onVolumeChanged: (Int) -> Void
@@ -65,7 +65,7 @@ struct KnobView: View {
                     totalMovement += abs(deltaAngle)
 
                     guard totalMovement >= 3 else { return }
-                    rawVolume = min(max(rawVolume + deltaAngle / 1.8, 0), 150)
+                    rawVolume = min(max(rawVolume + deltaAngle / 1.8, 0), Double(maximum))
                     commitSnapped(rawVolume)
                 }
                 .onEnded { value in
@@ -97,9 +97,9 @@ struct KnobView: View {
             guard isEnabled else { return }
             switch direction {
             case .increment:
-                onVolumeChanged(min(Volume.range.upperBound, volume + 5))
+                onVolumeChanged(min(maximum, volume + 5))
             case .decrement:
-                onVolumeChanged(max(Volume.range.lowerBound, volume - 5))
+                onVolumeChanged(max(0, volume - 5))
             @unknown default:
                 break
             }
@@ -186,7 +186,7 @@ struct KnobView: View {
     private func commitSnapped(_ value: Double) {
         let step = NSEvent.modifierFlags.contains(.shift) ? 1.0 : 5.0
         let snapped = Int((value / step).rounded() * step)
-        let clamped = min(max(snapped, Volume.range.lowerBound), Volume.range.upperBound)
+        let clamped = min(max(snapped, 0), maximum)
         if clamped != volume {
             onVolumeChanged(clamped)
         }

@@ -114,10 +114,9 @@ struct ScreenView: View {
         Group {
             if isAudioBlocked {
                 blockedNotice
-            } else if channels.isEmpty {
-                emptyState
             } else {
                 channelList
+                    .overlay { if !channels.contains(where: { $0.kind == .app }) { emptyState } }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

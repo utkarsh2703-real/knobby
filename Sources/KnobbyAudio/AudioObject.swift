@@ -32,6 +32,21 @@ extension AudioObjectID {
         return value
     }
 
+    /// A setting of an output device, or nil if the device does not have it.
+    func outputSetting<Value: BitwiseCopyable>(_ selector: AudioObjectPropertySelector, initial: Value) -> Value? {
+        var address = Self.address(selector, scope: kAudioObjectPropertyScopeOutput)
+        var value = initial
+        var size = UInt32(MemoryLayout<Value>.size)
+        let status = AudioObjectGetPropertyData(self, &address, 0, nil, &size, &value)
+        return status == noErr ? value : nil
+    }
+
+    func setOutputSetting<Value: BitwiseCopyable>(_ selector: AudioObjectPropertySelector, to value: Value) {
+        var address = Self.address(selector, scope: kAudioObjectPropertyScopeOutput)
+        var value = value
+        AudioObjectSetPropertyData(self, &address, 0, nil, UInt32(MemoryLayout<Value>.size), &value)
+    }
+
     func string(_ selector: AudioObjectPropertySelector) throws -> String {
         var address = Self.address(selector)
         var value: Unmanaged<CFString>?

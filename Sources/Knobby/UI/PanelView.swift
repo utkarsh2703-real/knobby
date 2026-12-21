@@ -52,6 +52,7 @@ struct PanelView: View {
             HStack(alignment: .center, spacing: 12) {
                 KnobView(
                     volume: model.mixer.selected?.volume.percent ?? 0,
+                    maximum: model.mixer.selected?.maximum ?? 0,
                     stage: stage,
                     isEnabled: model.mixer.selected != nil,
                     onVolumeChanged: { percent in
@@ -122,7 +123,9 @@ struct PanelView: View {
                 id: channel.id,
                 targetPercent: Double(channel.volume.percent),
                 frame: rowFrames[channel.id] ?? CGRect(x: 8, y: 120, width: 312, height: 40),
-                isOnCall: channel.isOnCall
+                isOnCall: channel.isOnCall,
+                maximum: Double(channel.maximum),
+                isApp: channel.kind == .app
             )
         }
         return GhostMotionInput(

@@ -33,7 +33,7 @@ final class OutputDevice {
         }
     }
 
-    private func currentDevice() throws -> AudioObjectID {
+    func currentDevice() throws -> AudioObjectID {
         try AudioObjectID.system.number(kAudioHardwarePropertyDefaultOutputDevice)
     }
 }

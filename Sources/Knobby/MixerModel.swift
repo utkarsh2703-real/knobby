@@ -20,6 +20,7 @@ final class MixerModel {
 
     func start() {
         engine.onAppsChanged = { [weak self] apps in self?.change { $0.setPlaying(apps) } }
+        engine.onMacVolumeChanged = { [weak self] volume in self?.followMac(volume) }
         engine.onBlockedChanged = { [weak self] in self?.isAudioBlocked = $0 }
         engine.start()
     }
@@ -31,13 +32,20 @@ final class MixerModel {
     func toggleMute(_ id: String) { change { $0.toggleMute(id) } }
     func toggleCallMode() { change { $0.toggleCallMode() } }
 
-    /// Every change goes through here, so the sound and the saved volumes always match the screen.
+    /// Only updates the screen. Sending the value back to macOS could fight with the volume keys.
+    private func followMac(_ volume: MacVolume?) {
+        guard volume != mixer.mac else { return }
+        mixer.setMac(volume)
+    }
+
+    /// Every change made in Knobby goes through here, so the sound and the saved volumes always match the screen.
     private func change(_ edit: (inout Mixer) -> Void) {
         var next = mixer
         edit(&next)
         guard next != mixer else { return }
         if next.savedVolumes != mixer.savedVolumes { store.save(next.savedVolumes) }
+        if let mac = next.mac, mac != mixer.mac { engine.setMacVolume(mac) }
         mixer = next
-        engine.setVolumes(Dictionary(uniqueKeysWithValues: next.channels.map { ($0.id, $0.volume) }))
+        engine.setVolumes(next.appVolumes)
     }
 }

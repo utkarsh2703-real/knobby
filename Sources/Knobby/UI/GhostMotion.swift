@@ -7,6 +7,10 @@ struct GhostRowInput: Equatable, Sendable {
     let targetPercent: Double
     let frame: CGRect
     let isOnCall: Bool
+    /// The percent at which the bar is full.
+    var maximum: Double = 150
+    /// False for the Mac's own row, which makes no sound by itself.
+    var isApp = true
 }
 
 /// Snapshot passed into `GhostMotion.step(_:)` on each frame.
@@ -70,8 +74,9 @@ struct GhostMotion: Equatable, Sendable {
     func needsAnimation(for input: GhostMotionInput) -> Bool {
         guard !input.reduceMotion else { return false }
 
-        let hasAudible = input.rows.contains { $0.targetPercent > 0 }
-        if hasAudible { return true }
+        if !Self.audibleRows(input).isEmpty { return true }
+        // One more step is needed to fall asleep after the last app stops.
+        if pose.expression != .sleeping { return true }
 
         if input.draggedId != nil || activeId != nil { return true }
 
@@ -192,7 +197,7 @@ struct GhostMotion: Equatable, Sendable {
             scale += (1 - scale) * k * 0.6
         }
 
-        let audibleRows = input.rows.filter { $0.targetPercent > 0 }
+        let audibleRows = Self.audibleRows(input)
         let maxLoud = audibleRows
             .map { displayedPercents[$0.id] ?? $0.targetPercent }
             .max() ?? 0
@@ -218,6 +223,12 @@ struct GhostMotion: Equatable, Sendable {
 
     // MARK: Private
 
+    /// Apps that can be heard. None can while the Mac itself is silent.
+    private static func audibleRows(_ input: GhostMotionInput) -> [GhostRowInput] {
+        if input.rows.contains(where: { !$0.isApp && $0.targetPercent == 0 }) { return [] }
+        return input.rows.filter { $0.isApp && $0.targetPercent > 0 }
+    }
+
     private mutating func syncDisplayedPercents(with rows: [GhostRowInput]) {
         let validIds = Set(rows.map(\.id))
         displayedPercents = displayedPercents.filter { validIds.contains($0.key) }
@@ -237,7 +248,7 @@ struct GhostMotion: Equatable, Sendable {
         grip = 0
         lean = 0
 
-        let audibleRows = input.rows.filter { $0.targetPercent > 0 }
+        let audibleRows = Self.audibleRows(input)
         let maxLoud = audibleRows.map(\.targetPercent).max() ?? 0
         let hasCallMic = input.isCallModeOn && audibleRows.contains(where: \.isOnCall)
 
@@ -255,8 +266,8 @@ struct GhostMotion: Equatable, Sendable {
     }
 
     private func handPoint(for row: GhostRowInput, displayedPercent: Double, listBounds: CGRect) -> CGPoint {
-        let clampedPercent = min(max(displayedPercent, 0), 150)
-        let hx = row.frame.minX + row.frame.width * (clampedPercent / 150)
+        let clampedPercent = min(max(displayedPercent, 0), row.maximum)
+        let hx = row.frame.minX + row.frame.width * (clampedPercent / row.maximum)
         let hy: Double
         if listBounds.height > 32 {
             hy = min(max(row.frame.midY, listBounds.minY + 16), listBounds.maxY - 16)
