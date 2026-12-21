@@ -32,6 +32,15 @@ extension AudioObjectID {
         return value
     }
 
+    /// Samples per second, or nil if this is not a device.
+    var sampleRate: Double? {
+        var address = Self.address(kAudioDevicePropertyNominalSampleRate)
+        var value = 0.0
+        var size = UInt32(MemoryLayout<Double>.size)
+        let status = AudioObjectGetPropertyData(self, &address, 0, nil, &size, &value)
+        return status == noErr && value > 0 ? value : nil
+    }
+
     /// A setting of an output device, or nil if the device does not have it.
     func outputSetting<Value: BitwiseCopyable>(_ selector: AudioObjectPropertySelector, initial: Value) -> Value? {
         var address = Self.address(selector, scope: kAudioObjectPropertyScopeOutput)

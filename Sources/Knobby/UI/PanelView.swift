@@ -16,6 +16,7 @@ struct PanelView: View {
     @State private var listBounds: CGRect = .zero
     @State private var rowFrames: [String: CGRect] = [:]
     @State private var draggedId: String?
+    @State private var wantsTone = false
 
     var body: some View {
         panelContent
@@ -29,15 +30,30 @@ struct PanelView: View {
             .onChange(of: reduceMotion) { stage.step(motionInput(dt: 0)) }
     }
 
+    /// The Mac's own row has no tone, so the list comes back when it is selected.
+    private var isToneOpen: Bool { wantsTone && model.mixer.selected?.kind == .app }
+
     private var panelContent: some View {
         VStack(spacing: 24) {
             ScreenView(
                 channels: model.mixer.channels,
                 selected: model.mixer.selected,
                 isAudioBlocked: model.isAudioBlocked,
+                isTooLoud: model.mixer.isTooLoud,
+                isToneOpen: isToneOpen,
+                tape: model.deck.tape(for: model.mixer.selected?.id ?? ""),
+                tone: model.deck.tone(for: model.mixer.selected?.id ?? ""),
                 stage: stage,
                 reduceMotion: reduceMotion,
                 onSelect: { model.select($0) },
+                onPlayTape: { tape in
+                    guard let id = model.mixer.selected?.id else { return }
+                    model.play(tape, for: id)
+                },
+                onMix: { tone in
+                    guard let id = model.mixer.selected?.id else { return }
+                    model.setMix(tone, for: id)
+                },
                 onVolumeChanged: { id, percent in model.setVolume(percent, for: id) },
                 onDragStateChanged: { id, dragging in
                     if dragging {
@@ -75,6 +91,8 @@ struct PanelView: View {
                     isMuted: model.mixer.selected.map { $0.isMuted || $0.volume.percent == 0 } ?? false,
                     isCallModeOn: model.mixer.isCallModeOn,
                     hasSelection: model.mixer.selected != nil,
+                    isToneOpen: isToneOpen,
+                    canOpenTone: model.mixer.selected?.kind == .app,
                     onStep: { delta in
                         guard let selected = model.mixer.selected else { return }
                         model.setVolume(selected.volume.percent + delta, for: selected.id)
@@ -85,7 +103,8 @@ struct PanelView: View {
                     },
                     onToggleCallMode: {
                         model.toggleCallMode()
-                    }
+                    },
+                    onToggleTone: { wantsTone = !isToneOpen }
                 )
             }
         }
@@ -140,7 +159,9 @@ struct PanelView: View {
             listBounds: listBounds,
             draggedId: draggedId,
             isCallModeOn: model.mixer.isCallModeOn,
-            reduceMotion: reduceMotion
+            reduceMotion: reduceMotion,
+            isTooLoud: model.mixer.isTooLoud,
+            isListHidden: isToneOpen
         )
     }
 

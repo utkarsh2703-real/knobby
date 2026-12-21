@@ -1,7 +1,8 @@
 import CoreAudio
+import KnobbyCore
 import Synchronization
 
-/// Copies an app's sound to the speakers at the chosen volume.
+/// Copies an app's sound to the speakers at the chosen volume and tone.
 ///
 /// `render` runs on the real-time audio thread. It must never allocate, lock or wait, or the sound crackles.
 final class GainRenderer: Sendable {
@@ -15,6 +16,12 @@ final class GainRenderer: Sendable {
     private let targetBits: Atomic<UInt32>
     private let currentBits: Atomic<UInt32>
     private let heard = Atomic<Bool>(false)
+    private let bassBits = Atomic<UInt32>(0)
+    private let middleBits = Atomic<UInt32>(0)
+    private let trebleBits = Atomic<UInt32>(0)
+    private let sampleRateBits = Atomic<UInt64>(48_000.0.bitPattern)
+    /// Only ever touched by `render`, on the audio thread.
+    nonisolated(unsafe) private var filter = ToneFilter()
 
     /// Starts at the app's original loudness by default, so taking over does not cause a jump.
     init(gain: Float, startingAt start: Float = 1) {
@@ -24,6 +31,17 @@ final class GainRenderer: Sendable {
 
     func setGain(_ gain: Float) {
         targetBits.store(gain.bitPattern, ordering: .relaxed)
+    }
+
+    func setTone(_ tone: Tone) {
+        bassBits.store(Float(tone.bass).bitPattern, ordering: .relaxed)
+        middleBits.store(Float(tone.middle).bitPattern, ordering: .relaxed)
+        trebleBits.store(Float(tone.treble).bitPattern, ordering: .relaxed)
+    }
+
+    /// The tone needs this to know which part of the sound is bass and which is treble.
+    func setSampleRate(_ rate: Double) {
+        sampleRateBits.store(rate.bitPattern, ordering: .relaxed)
     }
 
     /// True once any sound has arrived. Stays false when macOS withholds audio access.
@@ -44,7 +62,16 @@ final class GainRenderer: Sendable {
 
         let channels = Int(source.mNumberChannels)
         let frames = Int(source.mDataByteSize) / (MemoryLayout<Float>.size * channels)
-        let target = Float(bitPattern: targetBits.load(ordering: .relaxed))
+        let tone = SIMD3(
+            Float(bitPattern: bassBits.load(ordering: .relaxed)),
+            Float(bitPattern: middleBits.load(ordering: .relaxed)),
+            Float(bitPattern: trebleBits.load(ordering: .relaxed))
+        )
+        // Worked on as a copy, which is faster than reaching into the object for every sample.
+        var filter = filter
+        filter.prepare(target: tone, sampleRate: Double(bitPattern: sampleRateBits.load(ordering: .relaxed)))
+        let isFiltering = filter.isActive
+        let target = Float(bitPattern: targetBits.load(ordering: .relaxed)) * ToneFilter.headroom(for: tone)
         let start = Float(bitPattern: currentBits.load(ordering: .relaxed))
         var end = start
         var peak: Float = 0
@@ -62,12 +89,14 @@ final class GainRenderer: Sendable {
                     gain += (target - gain) * Self.smoothing
                     let sample = samples[frame * channels + sourceChannel]
                     peak = max(peak, abs(sample))
-                    destination[frame * stride + channel] = Self.limit(sample * gain)
+                    let shaped = isFiltering ? filter.process(sample, channel: outputChannel) : sample
+                    destination[frame * stride + channel] = Self.limit(shaped * gain)
                 }
                 end = abs(target - gain) < Self.settled ? target : gain
                 outputChannel += 1
             }
         }
+        self.filter = filter
         currentBits.store(end.bitPattern, ordering: .relaxed)
         if peak > 0 { heard.store(true, ordering: .relaxed) }
     }

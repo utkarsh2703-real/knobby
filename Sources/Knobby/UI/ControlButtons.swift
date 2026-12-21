@@ -1,13 +1,17 @@
 import SwiftUI
 
-/// Hardware-style tactile buttons: minus/plus rocker (hold to repeat), Mute, and Call.
+/// Hardware-style tactile buttons: minus/plus rocker (hold to repeat), Mute, Call, and Tone.
 struct ControlButtons: View {
     let isMuted: Bool
     let isCallModeOn: Bool
     let hasSelection: Bool
+    let isToneOpen: Bool
+    /// False for the Mac's own row, which has no tone.
+    let canOpenTone: Bool
     let onStep: (Int) -> Void
     let onToggleMute: () -> Void
     let onToggleCallMode: () -> Void
+    let onToggleTone: () -> Void
 
     var body: some View {
         VStack(spacing: 16) {
@@ -64,6 +68,15 @@ struct ControlButtons: View {
                         .foregroundStyle(Theme.ink)
                 }
             }
+
+            ToggleHardwareButton(isToggled: isToneOpen, accessibilityLabel: "Tone", action: onToggleTone) {
+                HStack(spacing: 7) {
+                    TapeIcon().frame(width: 26, height: 18)
+                    Text("Tone").font(Theme.rounded(15))
+                }
+                .opacity(canOpenTone ? 1 : 0.35)
+            }
+            .disabled(!canOpenTone)
         }
         .frame(maxWidth: 124)
     }
@@ -311,6 +324,18 @@ private struct CallIcon: View {
             path.move(to: CGPoint(x: 19 * sx, y: 15 * sy))
             path.addLine(to: CGPoint(x: 19 * sx, y: 18 * sy))
             return path
+        }
+    }
+}
+
+private struct TapeIcon: View {
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(lineWidth: 2.4)
+            HStack(spacing: 5) {
+                Circle().frame(width: 5.5, height: 5.5)
+                Circle().frame(width: 5.5, height: 5.5)
+            }
         }
     }
 }

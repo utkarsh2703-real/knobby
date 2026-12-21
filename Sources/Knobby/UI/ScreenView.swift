@@ -7,9 +7,16 @@ struct ScreenView: View {
     let channels: [Channel]
     let selected: Channel?
     let isAudioBlocked: Bool
+    let isTooLoud: Bool
+    let isToneOpen: Bool
+    /// The selected app's tape, and how it sounds.
+    let tape: Tape
+    let tone: Tone
     let stage: GhostStage
     let reduceMotion: Bool
     let onSelect: (String) -> Void
+    let onPlayTape: (Tape) -> Void
+    let onMix: (Tone) -> Void
     let onVolumeChanged: (String, Int) -> Void
     let onDragStateChanged: (String, Bool) -> Void
     let onListBoundsChanged: (CGRect) -> Void
@@ -66,7 +73,7 @@ struct ScreenView: View {
                 volumeReadout
                 Text(subtitleText)
                     .font(Theme.rounded(15, weight: .heavy))
-                    .foregroundStyle(Theme.secondaryText)
+                    .foregroundStyle(isAskingInWords ? Theme.highlight : Theme.secondaryText)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
@@ -99,14 +106,20 @@ struct ScreenView: View {
         }
     }
 
+    /// With Reduce Motion the ghost can't come over and knock.
+    private var isAskingInWords: Bool { reduceMotion && isTooLoud }
+
     private var subtitleText: String {
         guard let selected else { return "" }
+        if isAskingInWords { return "Too loud!" }
+        if isToneOpen { return "\(selected.name) · \(tape.name)" }
         if selected.isMuted || selected.volume.percent == 0 {
             return "\(selected.name) · muted"
         }
         if selected.volume.isBoost {
             return "\(selected.name) · boost"
         }
+        if tape != .normal { return "\(selected.name) · \(tape.name)" }
         return selected.name
     }
 
@@ -114,6 +127,8 @@ struct ScreenView: View {
         Group {
             if isAudioBlocked {
                 blockedNotice
+            } else if isToneOpen {
+                TapeShelf(tape: tape, tone: tone, onPlay: onPlayTape, onMix: onMix)
             } else {
                 channelList
                     .overlay { if !channels.contains(where: { $0.kind == .app }) { emptyState } }

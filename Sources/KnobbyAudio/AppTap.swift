@@ -1,5 +1,6 @@
 import AudioToolbox
 import CoreAudio
+import KnobbyCore
 
 /// Takes over one app's sound and plays it back through a `GainRenderer`.
 ///
@@ -9,8 +10,8 @@ import CoreAudio
 /// Safe to pass between threads: nothing changes between `init` and `deinit`.
 final class AppTap: @unchecked Sendable {
     enum Mode {
-        /// Replaces the app's sound with a copy at this gain.
-        case control(gain: Float)
+        /// Replaces the app's sound with a copy at this gain and tone.
+        case control(gain: Float, tone: Tone)
         /// Only checks whether sound arrives. The app plays on untouched.
         case listen
     }
@@ -26,8 +27,9 @@ final class AppTap: @unchecked Sendable {
         self.processes = processes
         let muteBehavior: CATapMuteBehavior
         switch mode {
-        case .control(let gain):
+        case .control(let gain, let tone):
             renderer = GainRenderer(gain: gain)
+            renderer.setTone(tone)
             muteBehavior = .mutedWhenTapped
         case .listen:
             renderer = GainRenderer(gain: 0, startingAt: 0)
@@ -67,6 +69,7 @@ final class AppTap: @unchecked Sendable {
         ]
         try AudioError.check(AudioHardwareCreateAggregateDevice(settings as CFDictionary, &device))
 
+        if let rate = device.sampleRate { renderer.setSampleRate(rate) }
         let renderer = renderer
         try AudioError.check(AudioDeviceCreateIOProcIDWithBlock(&ioProc, device, nil) { _, input, _, output, _ in
             renderer.render(input: input, output: output)

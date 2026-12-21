@@ -23,6 +23,9 @@ struct GhostMotionInput: Equatable, Sendable {
     let draggedId: String?
     let isCallModeOn: Bool
     let reduceMotion: Bool
+    var isTooLoud = false
+    /// True while the tapes cover the list, when there are no bars to pull.
+    var isListHidden = false
 }
 
 enum GhostExpression: Equatable, Sendable {
@@ -37,6 +40,9 @@ struct GhostPose: Equatable, Sendable {
     var isAtBar = false
     var isGripping = false
     var isOnPhone = false
+    var isKnocking = false
+    /// How close the knocking fist is to the glass, from 0 to 1.
+    var fist: Double = 0
     /// While on the phone, whose turn it is to speak.
     var isTalking = false
     /// 0 facing us, 1 with its back to us to watch the laptop.
@@ -72,6 +78,7 @@ struct GhostMotion: Equatable, Sendable {
     private(set) var companion = CallCompanion()
     private(set) var laptop = StageProp()
     private(set) var disco = StageProp()
+    private(set) var knock = Knock()
 
     private var activeId: String?
     private var direction: Double = 1
@@ -120,6 +127,10 @@ struct GhostMotion: Equatable, Sendable {
 
         clock += clampedDt
 
+        if input.isListHidden {
+            for row in input.rows { displayedPercents[row.id] = row.targetPercent }
+        }
+
         // Dragged rows follow the pointer directly without waiting for the ghost.
         if let draggedId = input.draggedId,
            let draggedRow = input.rows.first(where: { $0.id == draggedId }) {
@@ -152,6 +163,13 @@ struct GhostMotion: Equatable, Sendable {
         companion.step(isOnCall: pastime == .call, time: clock, smoothing: k * 0.5)
         laptop.step(isWanted: pastime == .video, smoothing: k * 0.5)
         disco.step(isWanted: pastime == .music, smoothing: k * 0.4)
+
+        knock.step(
+            isTooLoud: input.isTooLoud && !Self.audibleRows(input).isEmpty,
+            isBusy: draggedRow != nil || !pending.isEmpty,
+            dt: clampedDt,
+            smoothing: k * 0.6
+        )
 
         var targeting = false
         var holding = false
@@ -215,6 +233,10 @@ struct GhostMotion: Equatable, Sendable {
             position.x += (gripPoint.x + direction * 25 - position.x) * follow
             position.y += (gripPoint.y - 9 - position.y) * follow
             scale += (0.7 - scale) * k
+        } else if knock.isKnocking {
+            position.x += (Knock.spot.x - position.x) * k * 0.6
+            position.y += (Knock.spot.y - position.y) * k * 0.6
+            scale += (Knock.scale - scale) * k * 0.6
         } else {
             position.x += (restingPosition.x - position.x) * k * 0.6
             position.y += (restingPosition.y - position.y) * k * 0.6
@@ -225,20 +247,23 @@ struct GhostMotion: Equatable, Sendable {
         let maxLoud = audibleRows
             .map { displayedPercents[$0.id] ?? $0.targetPercent }
             .max() ?? 0
+        let isFree = !targeting && !knock.isKnocking
         // Nobody sleeps during a phone call.
         let isSleeping = audibleRows.isEmpty && !targeting && pastime != .call
         let isStraining = holding && (!pending.isEmpty || input.draggedId != nil)
 
         grip += ((holding ? 1 : 0) - grip) * k
-        dance = isSleeping ? 0 : dance + ((pastime == .music && !targeting ? 1 : 0) - dance) * k * 0.6
-        facingAway += ((pastime == .video && !targeting ? 1 : 0) - facingAway) * k * 0.6
+        dance = isSleeping ? 0 : dance + ((pastime == .music && isFree ? 1 : 0) - dance) * k * 0.6
+        facingAway += ((pastime == .video && isFree ? 1 : 0) - facingAway) * k * 0.6
         lean += ((isStraining ? direction * 15 : 0) - lean) * k
 
         pose = GhostPose(
             expression: isSleeping ? .sleeping : (isStraining ? .straining : .idle),
             isAtBar: targeting,
             isGripping: holding,
-            isOnPhone: pastime == .call && !targeting,
+            isOnPhone: pastime == .call && isFree,
+            isKnocking: knock.isKnocking && !targeting,
+            fist: knock.fist,
             isTalking: CallCompanion.isMascotTalking(at: clock),
             facingAway: facingAway,
             dance: dance,
@@ -296,6 +321,7 @@ struct GhostMotion: Equatable, Sendable {
         companion.step(isOnCall: pastime == .call, time: 0, smoothing: 1)
         laptop.step(isWanted: pastime == .video, smoothing: 1)
         disco.step(isWanted: pastime == .music, smoothing: 1)
+        knock = Knock()
         position = restingPosition
         scale = restingScale
         dance = pastime == .music ? 1 : 0

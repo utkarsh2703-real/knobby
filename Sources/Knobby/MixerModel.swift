@@ -6,15 +6,20 @@ import Observation
 @MainActor @Observable
 final class MixerModel {
     private(set) var mixer: Mixer
+    /// The sound each app plays with.
+    private(set) var deck: TapeDeck
     /// True when macOS appears to be blocking audio access, so volumes can't work.
     private(set) var isAudioBlocked = false
 
     @ObservationIgnored private let engine: AudioEngine
     @ObservationIgnored private let store: VolumeStore
+    @ObservationIgnored private let tapeStore: TapeStore
 
-    init(engine: AudioEngine, store: VolumeStore) {
+    init(engine: AudioEngine, store: VolumeStore, tapeStore: TapeStore) {
         self.engine = engine
         self.store = store
+        self.tapeStore = tapeStore
+        deck = tapeStore.load()
         mixer = Mixer(savedVolumes: store.load())
     }
 
@@ -22,6 +27,7 @@ final class MixerModel {
         engine.onAppsChanged = { [weak self] apps in self?.change { $0.setPlaying(apps) } }
         engine.onMacVolumeChanged = { [weak self] volume in self?.followMac(volume) }
         engine.onBlockedChanged = { [weak self] in self?.isAudioBlocked = $0 }
+        engine.setTones(deck.tones)
         engine.start()
     }
 
@@ -30,7 +36,27 @@ final class MixerModel {
     func select(_ id: String) { change { $0.select(id) } }
     func setVolume(_ percent: Int, for id: String) { change { $0.setVolume(Volume(percent), for: id) } }
     func toggleMute(_ id: String) { change { $0.toggleMute(id) } }
+    func toggleSelectedMute() {
+        guard let id = mixer.selected?.id else { return }
+        toggleMute(id)
+    }
+    func adjustSelectedVolume(by delta: Int) {
+        guard let selected = mixer.selected else { return }
+        setVolume(selected.volume.percent + delta, for: selected.id)
+    }
     func toggleCallMode() { change { $0.toggleCallMode() } }
+
+    func play(_ tape: Tape, for id: String) { changeDeck { $0.play(tape, for: id) } }
+    func setMix(_ tone: Tone, for id: String) { changeDeck { $0.setMix(tone, for: id) } }
+
+    private func changeDeck(_ edit: (inout TapeDeck) -> Void) {
+        var next = deck
+        edit(&next)
+        guard next != deck else { return }
+        deck = next
+        tapeStore.save(next)
+        engine.setTones(next.tones)
+    }
 
     /// Only updates the screen. Sending the value back to macOS could fight with the volume keys.
     private func followMac(_ volume: MacVolume?) {

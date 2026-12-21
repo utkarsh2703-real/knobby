@@ -12,6 +12,7 @@ final class GhostStage {
     private(set) var companion = CallCompanion()
     private(set) var laptop = StageProp()
     private(set) var disco = StageProp()
+    private(set) var knock = Knock()
     /// True while anything takes up space next to the ghost.
     private(set) var isSharingSpace = false
     private(set) var displayedPercents: [String: Double] = [:]
@@ -33,6 +34,8 @@ final class GhostStage {
         if motion.companion.presence > 0 || companion.presence > 0 { companion = motion.companion }
         if laptop != motion.laptop { laptop = motion.laptop }
         if disco != motion.disco { disco = motion.disco }
+        // Its timer keeps running while the ghost is away, so skip it then.
+        if motion.knock.presence > 0 || knock.presence > 0 { knock = motion.knock }
         let isShared = companion.presence > 0 || laptop.presence > 0 || disco.presence > 0
         if isSharingSpace != isShared { isSharingSpace = isShared }
         if displayedPercents != motion.displayedPercents { displayedPercents = motion.displayedPercents }
@@ -51,7 +54,7 @@ struct GhostClock: View {
 
     var body: some View {
         let isRunning = stage.needsAnimation(for: input(0))
-        let interval = stage.pose.isAtBar ? nil : Self.calmInterval
+        let interval = stage.pose.isAtBar || stage.knock.presence > 0 ? nil : Self.calmInterval
         TimelineView(.animation(minimumInterval: interval, paused: !isRunning)) { timeline in
             Color.clear.onChange(of: timeline.date) { _, now in
                 stage.step(input(lastTick.map { now.timeIntervalSince($0) } ?? 0))
@@ -81,14 +84,23 @@ struct GhostLayer: View {
                     .scaleEffect(CallCompanion.scale)
                     .position(stage.companion.position)
             }
-            GhostView(pose: stage.pose)
-                .scaleEffect(stage.scale)
-                .position(stage.position)
+            // The ghost leaves its chair to knock, so the chair stays behind it then.
+            if stage.knock.presence == 0 { ghost }
             if stage.laptop.presence > 0 {
                 ChairView(presence: stage.laptop.presence)
                     .position(ChairView.position)
             }
+            if stage.knock.presence > 0 {
+                KnockScene(knock: stage.knock)
+                ghost
+            }
         }
         .allowsHitTesting(false)
+    }
+
+    private var ghost: some View {
+        GhostView(pose: stage.pose)
+            .scaleEffect(stage.scale)
+            .position(stage.position)
     }
 }

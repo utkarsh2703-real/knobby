@@ -29,7 +29,7 @@ struct GhostView: View {
             let move = DanceMove(at: t)
             let dance = pose.dance
 
-            if !pose.isAtBar, !isFacingAway {
+            if !pose.isAtBar, !pose.isKnocking, !isFacingAway {
                 let shadowRect = CGRect(x: -24 + move.x * dance, y: 45, width: 48, height: 6)
                 context.fill(Path(ellipseIn: shadowRect), with: .color(.black))
             }
@@ -58,7 +58,8 @@ struct GhostView: View {
             } else if pose.grip < 0.5 {
                 let innerLift = lerp(armLift, move.rightLift, dance)
                 let outerLift = lerp(armLift, move.leftLift, dance)
-                drawArm(in: &bodyContext, side: inward, armLift: innerLift)
+                // The other arm knocks, in front of everything else.
+                if !pose.isKnocking { drawArm(in: &bodyContext, side: inward, armLift: innerLift) }
                 if !pose.isOnPhone { drawArm(in: &bodyContext, side: -inward, armLift: outerLift) }
             }
 
@@ -92,6 +93,10 @@ struct GhostView: View {
                 drawPhone(in: &bodyContext)
             }
 
+            if pose.isKnocking {
+                KnockingArm.draw(in: &bodyContext, color: bodyColor, fist: pose.fist)
+            }
+
             if pose.grip >= 0.5 {
                 drawArm(in: &bodyContext, side: -pose.direction, armLift: armLift)
                 drawArm(in: &bodyContext, side: pose.direction, armLift: armLift)
@@ -100,7 +105,7 @@ struct GhostView: View {
             if pose.isOnPhone {
                 // One set of hearts between them is enough.
                 if character == .girlfriend { drawHearts(in: &context, time: t) }
-            } else if !pose.isAtBar, !isFacingAway {
+            } else if !pose.isAtBar, !pose.isKnocking, !isFacingAway {
                 drawFloatingSymbols(in: &context, time: t, loudness: loudness, isLoud: isLoud, isSleeping: isSleeping)
             }
         }

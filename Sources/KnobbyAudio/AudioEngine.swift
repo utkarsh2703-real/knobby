@@ -1,7 +1,7 @@
 import Foundation
 import KnobbyCore
 
-/// Reports which apps are playing and applies a volume to each one.
+/// Reports which apps are playing and applies a volume and tone to each one.
 @MainActor
 public final class AudioEngine {
     /// Called with the apps to list whenever that list changes.
@@ -17,6 +17,8 @@ public final class AudioEngine {
     /// The last process list read, so turning the knob does not re-read it on every step.
     private var apps: [AudioApp] = []
     private var volumes: [String: Volume] = [:]
+    /// Only the apps whose sound is changed.
+    private var tones: [String: Tone] = [:]
     private var taps: [String: AppTap] = [:]
     private var lingerTimer: Task<Void, Never>?
     private let access = AccessCheck()
@@ -60,6 +62,11 @@ public final class AudioEngine {
         updateTaps()
     }
 
+    public func setTones(_ tones: [String: Tone]) {
+        self.tones = tones
+        updateTaps()
+    }
+
     public func setMacVolume(_ volume: MacVolume) { macVolume.set(volume) }
 
     // MARK: Private
@@ -83,31 +90,37 @@ public final class AudioEngine {
         }
     }
 
-    /// Makes the taps match the wanted volumes. Apps at 100% are left completely alone.
+    /// True when the user wants this app to sound different from how it plays by itself.
+    private func isChanged(_ app: AudioApp) -> Bool {
+        (volumes[app.app.id] ?? .unchanged) != .unchanged || tones[app.app.id] != nil
+    }
+
+    /// Makes the taps match the wanted sound. Apps at 100% with a normal tone are left completely alone.
     private func updateTaps() {
         // Taking over before sound is known to arrive would leave the app silent.
         guard access.isGranted else { return checkAccess() }
 
         var kept: [String: AppTap] = [:]
-        for app in apps {
-            guard let volume = volumes[app.app.id], volume != .unchanged else { continue }
+        for app in apps where isChanged(app) {
+            let volume = volumes[app.app.id] ?? .unchanged
+            let tone = tones[app.app.id] ?? .normal
             if let tap = taps[app.app.id], tap.processes == app.processes {
                 tap.renderer.setGain(volume.gain)
+                tap.renderer.setTone(tone)
                 kept[app.app.id] = tap
             } else if let uid = try? output.uid() {
                 // Release the old tap first, so the app is never tapped twice.
                 taps[app.app.id] = nil
-                kept[app.app.id] = try? AppTap(processes: app.processes, outputUID: uid, mode: .control(gain: volume.gain))
+                let mode = AppTap.Mode.control(gain: volume.gain, tone: tone)
+                kept[app.app.id] = try? AppTap(processes: app.processes, outputUID: uid, mode: mode)
             }
         }
         taps = kept
     }
 
-    /// Asks for access only once the user has a volume to apply, not at first launch.
+    /// Asks for access only once the user has a change to apply, not at first launch.
     private func checkAccess() {
-        let app = apps.first { app in
-            app.isPlaying && volumes[app.app.id].map { $0 != .unchanged } == true
-        }
+        let app = apps.first { $0.isPlaying && isChanged($0) }
         guard let app, let uid = try? output.uid() else { return access.stop() }
         access.start(processes: app.processes, outputUID: uid)
     }
