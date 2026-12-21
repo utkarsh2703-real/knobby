@@ -19,17 +19,17 @@ struct GhostView: View {
             context.scaleBy(x: scaleX, y: scaleY)
 
             let t = pose.animationTime
-            // On the phone the mouth follows the conversation instead of the music.
-            let loudness = pose.isOnPhone
-                ? (pose.isTalking ? 0.35 + 0.4 * abs(sin(t * 9)) : 0)
-                : min(1.3, pose.loudness)
-            let isLoud = !pose.isOnPhone && pose.loudness > 1.0
+            let loudness = mouthOpenness(at: t)
+            let isLoud = !pose.isOnPhone && !pose.isWatching && pose.loudness > 1.0
             let isSleeping = pose.expression == .sleeping
             let isStraining = pose.expression == .straining
             let beat = isSleeping ? 0 : abs(sin(t * (isLoud ? 8 : 4.5))) * min(1, pose.loudness)
 
+            let move = DanceMove(at: t)
+            let dance = pose.dance
+
             if !pose.isAtBar {
-                let shadowRect = CGRect(x: -24, y: 45, width: 48, height: 6)
+                let shadowRect = CGRect(x: -24 + move.x * dance, y: 45, width: 48, height: 6)
                 context.fill(Path(ellipseIn: shadowRect), with: .color(.black))
             }
 
@@ -42,19 +42,28 @@ struct GhostView: View {
                 : pose.leanDegrees + (isStraining ? 0 : sin(t * (isLoud ? 8 : 3)) * (2 + loudness * 4))
 
             var bodyContext = context
-            bodyContext.translateBy(x: wobbleX, y: bobY)
-            bodyContext.rotate(by: .degrees(rotationDegrees))
+            bodyContext.translateBy(x: wobbleX + move.x * dance, y: lerp(bobY, move.y, dance))
+            bodyContext.rotate(by: .degrees(lerp(rotationDegrees, move.degrees, dance)))
+            // Never quite zero, which could not be drawn.
+            let turn = lerp(1, move.turn, dance)
+            bodyContext.scaleBy(x: abs(turn) < 0.05 ? 0.05 : turn, y: 1)
 
             let armLift = isSleeping ? 10 : -loudness * 16 - beat * 8
 
-            if pose.grip < 0.5 {
-                drawArm(in: &bodyContext, side: inward, armLift: armLift)
-                if !pose.isOnPhone { drawArm(in: &bodyContext, side: -inward, armLift: armLift) }
+            if pose.grip < 0.5, !pose.isWatching {
+                let innerLift = lerp(armLift, move.rightLift, dance)
+                let outerLift = lerp(armLift, move.leftLift, dance)
+                drawArm(in: &bodyContext, side: inward, armLift: innerLift)
+                if !pose.isOnPhone { drawArm(in: &bodyContext, side: -inward, armLift: outerLift) }
             }
 
             drawBodySheet(in: &bodyContext, time: t)
-            drawEye(in: &bodyContext, x: -11, time: t, isSleeping: isSleeping, isStraining: isStraining)
-            drawEye(in: &bodyContext, x: 11, time: t, isSleeping: isSleeping, isStraining: isStraining)
+            if dance > 0.5, move.isJoyful {
+                drawJoyfulEyes(in: &bodyContext)
+            } else {
+                drawEye(in: &bodyContext, x: -11, time: t, isSleeping: isSleeping, isStraining: isStraining)
+                drawEye(in: &bodyContext, x: 11, time: t, isSleeping: isSleeping, isStraining: isStraining)
+            }
             drawMouth(in: &bodyContext, loudness: loudness, beat: beat, isSleeping: isSleeping, isStraining: isStraining)
             drawCheeks(in: &bodyContext)
             switch character {
@@ -69,6 +78,9 @@ struct GhostView: View {
             if pose.isOnPhone {
                 drawPhone(in: &bodyContext)
             }
+            if pose.isWatching {
+                drawPopcorn(in: &bodyContext, time: t)
+            }
 
             if pose.grip >= 0.5 {
                 drawArm(in: &bodyContext, side: -pose.direction, armLift: armLift)
@@ -78,12 +90,19 @@ struct GhostView: View {
             if pose.isOnPhone {
                 // One set of hearts between them is enough.
                 if character == .girlfriend { drawHearts(in: &context, time: t) }
-            } else if !pose.isAtBar {
+            } else if !pose.isAtBar, !pose.isWatching {
                 drawFloatingSymbols(in: &context, time: t, loudness: loudness, isLoud: isLoud, isSleeping: isSleeping)
             }
         }
         .frame(width: 104, height: 94)
         .accessibilityHidden(true)
+    }
+
+    /// On the phone the mouth follows the conversation, with popcorn it chews, otherwise it sings along.
+    private func mouthOpenness(at time: Double) -> Double {
+        if pose.isOnPhone { return pose.isTalking ? 0.35 + 0.4 * abs(sin(time * 9)) : 0 }
+        if pose.isWatching { return 0.1 + 0.25 * abs(sin(time * 5)) }
+        return min(1.3, pose.loudness)
     }
 
     private func lerp(_ a: Double, _ b: Double, _ t: Double) -> Double {
@@ -167,7 +186,7 @@ struct GhostView: View {
 
         let isBlinking = (time + 1).truncatingRemainder(dividingBy: 3.4) < 0.12
         let blinkScale = isBlinking ? 0.1 : 1.0
-        let lookOffset = pose.isAtBar ? pose.direction * 2.2 : (pose.isOnPhone ? inward * 2.4 : 1.6)
+        let lookOffset = pose.isAtBar ? pose.direction * 2.2 : (pose.isOnPhone || pose.isWatching ? inward * 2.4 : 1.6)
 
         let outerRect = CGRect(
             x: x - 6,
@@ -184,6 +203,15 @@ struct GhostView: View {
             height: 4.4 * blinkScale
         )
         context.fill(Path(ellipseIn: pupilRect), with: .color(Theme.cream))
+    }
+
+    private func drawJoyfulEyes(in context: inout GraphicsContext) {
+        var eyes = Path()
+        for x in [-11.0, 11.0] {
+            eyes.move(to: CGPoint(x: x - 6, y: -11))
+            eyes.addQuadCurve(to: CGPoint(x: x + 6, y: -11), control: CGPoint(x: x, y: -21))
+        }
+        context.stroke(eyes, with: .color(Theme.screen), style: StrokeStyle(lineWidth: 3, lineCap: .round))
     }
 
     private func drawMouth(
@@ -305,6 +333,42 @@ struct GhostView: View {
         arm.addQuadCurve(to: CGPoint(x: side * 38, y: -3), control: CGPoint(x: side * 41, y: 16))
         context.stroke(arm, with: .color(Theme.screen), style: StrokeStyle(lineWidth: 12, lineCap: .round))
         context.stroke(arm, with: .color(bodyColor), style: StrokeStyle(lineWidth: 8, lineCap: .round))
+    }
+
+    /// A striped tub held in front, with one hand going back and forth to the mouth.
+    private func drawPopcorn(in context: inout GraphicsContext, time: Double) {
+        let outline = StrokeStyle(lineWidth: 2.5, lineJoin: .round)
+        for (x, y) in [(-8.0, 14.0), (8, 14), (-3, 11), (4, 11)] {
+            let puff = Path(ellipseIn: CGRect(x: x - 5, y: y - 5, width: 10, height: 10))
+            context.stroke(puff, with: .color(Theme.screen), style: outline)
+            context.fill(puff, with: .color(Theme.phone))
+        }
+
+        var tub = Path()
+        tub.addLines([CGPoint(x: -14, y: 16), CGPoint(x: 14, y: 16), CGPoint(x: 10, y: 37), CGPoint(x: -10, y: 37)])
+        tub.closeSubpath()
+        context.fill(tub, with: .color(Theme.knobTop))
+        for x in [-9.0, 0, 9] {
+            var stripe = Path()
+            stripe.move(to: CGPoint(x: x, y: 16))
+            stripe.addLine(to: CGPoint(x: x * 0.72, y: 37))
+            context.stroke(stripe, with: .color(Theme.tomato), lineWidth: 4.5)
+        }
+        context.stroke(tub, with: .color(Theme.screen), style: outline)
+
+        // 0 with the hand in the tub, 1 at the mouth.
+        let reach = 0.5 - 0.5 * cos(time * 2.6)
+        let hands = [
+            (shoulder: CGPoint(x: -27, y: 14), hand: CGPoint(x: lerp(-13, -7, reach), y: lerp(13, 4, reach))),
+            (shoulder: CGPoint(x: 27, y: 16), hand: CGPoint(x: 13, y: 26)),
+        ]
+        for (shoulder, hand) in hands {
+            var arm = Path()
+            arm.move(to: shoulder)
+            arm.addQuadCurve(to: hand, control: CGPoint(x: shoulder.x, y: 27))
+            context.stroke(arm, with: .color(Theme.screen), style: StrokeStyle(lineWidth: 11, lineCap: .round))
+            context.stroke(arm, with: .color(bodyColor), style: StrokeStyle(lineWidth: 7, lineCap: .round))
+        }
     }
 
     /// Hearts rising from between the two ghosts.

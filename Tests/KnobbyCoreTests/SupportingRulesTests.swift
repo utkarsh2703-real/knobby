@@ -36,6 +36,21 @@ import Testing
         #expect(!AppIdentity.isOnCall(id: "com.google.Chrome", usesMicrophone: false))
         #expect(AppIdentity.isOnCall(id: "com.hnc.Discord", usesMicrophone: false))
     }
+
+    @Test func dictationIsNotACall() {
+        #expect(!AppIdentity.isOnCall(id: "com.electron.wispr-flow", usesMicrophone: true))
+    }
+}
+
+@Suite struct PastimeTests {
+    @Test func dependsOnTheAppAndACallComesFirst() {
+        #expect(Pastime(appID: "com.spotify.client", isOnCall: false) == .music)
+        #expect(Pastime(appID: "company.thebrowser.dia", isOnCall: false) == .video)
+        #expect(Pastime(appID: "company.thebrowser.dia", isOnCall: true) == .call)
+        #expect(Pastime(appID: "com.example.game", isOnCall: false) == .other)
+        #expect([Pastime.music, .call, .other, .video].max() == .call)
+        #expect([Pastime.music, .video].max() == .video)
+    }
 }
 
 @Suite struct LingeringAppsTests {

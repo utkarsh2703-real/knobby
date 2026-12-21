@@ -7,7 +7,6 @@ struct ScreenView: View {
     let channels: [Channel]
     let selected: Channel?
     let isAudioBlocked: Bool
-    let isCallModeOn: Bool
     let stage: GhostStage
     let reduceMotion: Bool
     let onSelect: (String) -> Void
@@ -59,8 +58,7 @@ struct ScreenView: View {
     private var header: some View {
         HStack(alignment: .center, spacing: 0) {
             Color.clear
-                // Room for one ghost, or for two during a call.
-                .frame(width: isCallModeOn ? 156 : 112, height: 88)
+                .frame(width: stage.isSharingSpace ? 156 : 112, height: 88)
 
             Spacer(minLength: 8)
 

@@ -17,6 +17,9 @@ public enum AppIdentity {
         "com.cisco.webexmeetingsapp",
     ]
 
+    /// Dictation apps. They use the microphone and play sounds, but nobody is on a call.
+    private static let dictationApps: Set<String> = ["com.electron.wispr-flow"]
+
     /// The bundle identifier of the app behind a system process, if there is one.
     public static func owner(ofSystemExecutable path: String) -> String? {
         path.split(separator: "/").last.flatMap { systemHelpers[String($0)] }
@@ -31,6 +34,6 @@ public enum AppIdentity {
 
     /// An app using the microphone while playing sound is on a call, which also covers calls in a browser.
     public static func isOnCall(id: String, usesMicrophone: Bool) -> Bool {
-        usesMicrophone || callApps.contains(id)
+        (usesMicrophone && !dictationApps.contains(id)) || callApps.contains(id)
     }
 }

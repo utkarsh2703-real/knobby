@@ -34,7 +34,6 @@ struct PanelView: View {
                 channels: model.mixer.channels,
                 selected: model.mixer.selected,
                 isAudioBlocked: model.isAudioBlocked,
-                isCallModeOn: model.mixer.isCallModeOn,
                 stage: stage,
                 reduceMotion: reduceMotion,
                 onSelect: { model.select($0) },
@@ -125,7 +124,8 @@ struct PanelView: View {
                 targetPercent: Double(channel.volume.percent),
                 frame: rowFrames[channel.id] ?? CGRect(x: 8, y: 120, width: 312, height: 40),
                 maximum: Double(channel.maximum),
-                isApp: channel.kind == .app
+                isApp: channel.kind == .app,
+                pastime: Pastime(appID: channel.id, isOnCall: channel.isOnCall)
             )
         }
         return GhostMotionInput(

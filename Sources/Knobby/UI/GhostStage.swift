@@ -10,6 +10,9 @@ final class GhostStage {
     private(set) var scale = 1.0
     private(set) var reelAngle = 0.0
     private(set) var companion = CallCompanion()
+    private(set) var laptop = Laptop()
+    /// True while the girlfriend or the laptop takes up space next to the ghost.
+    private(set) var isSharingSpace = false
     private(set) var displayedPercents: [String: Double] = [:]
 
     @ObservationIgnored private var motion = GhostMotion()
@@ -27,6 +30,9 @@ final class GhostStage {
         if reelAngle != motion.reelAngle { reelAngle = motion.reelAngle }
         // Her pose keeps changing even while she is away, so skip it then.
         if motion.companion.presence > 0 || companion.presence > 0 { companion = motion.companion }
+        if laptop != motion.laptop { laptop = motion.laptop }
+        let isShared = companion.presence > 0 || laptop.openness > 0
+        if isSharingSpace != isShared { isSharingSpace = isShared }
         if displayedPercents != motion.displayedPercents { displayedPercents = motion.displayedPercents }
     }
 }
@@ -54,15 +60,19 @@ struct GhostClock: View {
     }
 }
 
-/// The ghost, and the girlfriend during calls, placed where the stage says.
+/// The ghost and whatever is beside it, placed where the stage says.
 struct GhostLayer: View {
     let stage: GhostStage
 
     var body: some View {
         ZStack {
+            if stage.laptop.openness > 0 {
+                LaptopView(openness: stage.laptop.openness, time: stage.pose.animationTime)
+                    .position(Laptop.position)
+            }
             if stage.companion.presence > 0 {
                 GhostView(pose: stage.companion.pose, character: .girlfriend)
-                    .scaleEffect(stage.companion.scale)
+                    .scaleEffect(CallCompanion.scale)
                     .position(stage.companion.position)
             }
             GhostView(pose: stage.pose)

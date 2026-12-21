@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import KnobbyCore
 
 /// One app row's target state and geometry in the screen's coordinate space.
 struct GhostRowInput: Equatable, Sendable {
@@ -10,6 +11,7 @@ struct GhostRowInput: Equatable, Sendable {
     var maximum: Double = 150
     /// False for the Mac's own row, which makes no sound by itself.
     var isApp = true
+    var pastime = Pastime.other
 }
 
 /// Snapshot passed into `GhostMotion.step(_:)` on each frame.
@@ -37,6 +39,10 @@ struct GhostPose: Equatable, Sendable {
     var isOnPhone = false
     /// While on the phone, whose turn it is to speak.
     var isTalking = false
+    /// Eating popcorn in front of the laptop.
+    var isWatching = false
+    /// How much of the dance shows, from 0 to 1.
+    var dance: Double = 0
     var grip: Double = 0
     var leanDegrees: Double = 0
     var direction: Double = 1
@@ -48,6 +54,9 @@ struct GhostPose: Equatable, Sendable {
 /// Sound changes immediately in `MixerModel`; only the drawn bar waits for the ghost to pull it.
 struct GhostMotion: Equatable, Sendable {
     static let defaultHome = CGPoint(x: 64, y: 54)
+    /// Where the ghost rests, and its size, with the girlfriend or the laptop beside it.
+    private static let sharedHome = CGPoint(x: 46, y: 56)
+    private static let sharedScale = 0.76
     private static let arrivalDistance: Double = 13
     private static let settleThreshold: Double = 0.3
     private static let lingerDuration: Double = 0.65
@@ -59,12 +68,14 @@ struct GhostMotion: Equatable, Sendable {
     private(set) var displayedPercents: [String: Double] = [:]
     private(set) var reelAngle: Double = 0
     private(set) var companion = CallCompanion()
+    private(set) var laptop = Laptop()
 
     private var activeId: String?
     private var direction: Double = 1
     private var restElapsed: Double = 0
     private var grip: Double = 0
     private var lean: Double = 0
+    private var dance: Double = 0
     private var clock: Double = 0
 
     init(home: CGPoint = GhostMotion.defaultHome) {
@@ -77,7 +88,7 @@ struct GhostMotion: Equatable, Sendable {
         guard !input.reduceMotion else { return false }
 
         if !Self.audibleRows(input).isEmpty { return true }
-        if input.isCallModeOn || companion.presence > 0 { return true }
+        if input.isCallModeOn || companion.presence > 0 || laptop.openness > 0 { return true }
         // One more step is needed to fall asleep after the last app stops.
         if pose.expression != .sleeping { return true }
 
@@ -132,8 +143,9 @@ struct GhostMotion: Equatable, Sendable {
         let frames = clampedDt * 60
         let k = 1 - pow(0.78, frames)
 
-        companion.step(isCallModeOn: input.isCallModeOn, time: clock, smoothing: k * 0.5)
-        let restingPlace = companion.mascotHome(usual: home)
+        let pastime = Self.pastime(input)
+        companion.step(isOnCall: pastime == .call, time: clock, smoothing: k * 0.5)
+        laptop.step(isWatching: pastime == .video, smoothing: k * 0.5)
 
         var targeting = false
         var holding = false
@@ -198,9 +210,9 @@ struct GhostMotion: Equatable, Sendable {
             position.y += (gripPoint.y - 9 - position.y) * follow
             scale += (0.7 - scale) * k
         } else {
-            position.x += (restingPlace.x - position.x) * k * 0.6
-            position.y += (restingPlace.y - position.y) * k * 0.6
-            scale += (companion.mascotScale - scale) * k * 0.6
+            position.x += (restingPosition.x - position.x) * k * 0.6
+            position.y += (restingPosition.y - position.y) * k * 0.6
+            scale += (restingScale - scale) * k * 0.6
         }
 
         let audibleRows = Self.audibleRows(input)
@@ -208,18 +220,21 @@ struct GhostMotion: Equatable, Sendable {
             .map { displayedPercents[$0.id] ?? $0.targetPercent }
             .max() ?? 0
         // Nobody sleeps during a phone call.
-        let isSleeping = audibleRows.isEmpty && !targeting && !input.isCallModeOn
+        let isSleeping = audibleRows.isEmpty && !targeting && pastime != .call
         let isStraining = holding && (!pending.isEmpty || input.draggedId != nil)
 
         grip += ((holding ? 1 : 0) - grip) * k
+        dance = isSleeping ? 0 : dance + ((pastime == .music && !targeting ? 1 : 0) - dance) * k * 0.6
         lean += ((isStraining ? direction * 15 : 0) - lean) * k
 
         pose = GhostPose(
             expression: isSleeping ? .sleeping : (isStraining ? .straining : .idle),
             isAtBar: targeting,
             isGripping: holding,
-            isOnPhone: input.isCallModeOn && !targeting,
+            isOnPhone: pastime == .call && !targeting,
             isTalking: CallCompanion.isMascotTalking(at: clock),
+            isWatching: pastime == .video && !targeting,
+            dance: dance,
             grip: grip,
             leanDegrees: lean,
             direction: direction,
@@ -236,6 +251,23 @@ struct GhostMotion: Equatable, Sendable {
         return input.rows.filter { $0.isApp && $0.targetPercent > 0 }
     }
 
+    /// What the ghost joins in with. The Call button counts as a call even before anyone speaks.
+    private static func pastime(_ input: GhostMotionInput) -> Pastime {
+        input.isCallModeOn ? .call : audibleRows(input).map(\.pastime).max() ?? .other
+    }
+
+    /// 0 when the ghost has the space to itself, 1 when it shares it.
+    private var sharing: Double { max(companion.presence, laptop.openness) }
+
+    private var restingPosition: CGPoint {
+        CGPoint(
+            x: home.x + (Self.sharedHome.x - home.x) * sharing,
+            y: home.y + (Self.sharedHome.y - home.y) * sharing
+        )
+    }
+
+    private var restingScale: Double { 1 + (Self.sharedScale - 1) * sharing }
+
     private mutating func syncDisplayedPercents(with rows: [GhostRowInput]) {
         let validIds = Set(rows.map(\.id))
         displayedPercents = displayedPercents.filter { validIds.contains($0.key) }
@@ -250,9 +282,12 @@ struct GhostMotion: Equatable, Sendable {
         }
         activeId = nil
         restElapsed = 0
-        companion.step(isCallModeOn: input.isCallModeOn, time: 0, smoothing: 1)
-        position = companion.mascotHome(usual: home)
-        scale = companion.mascotScale
+        let pastime = Self.pastime(input)
+        companion.step(isOnCall: pastime == .call, time: 0, smoothing: 1)
+        laptop.step(isWatching: pastime == .video, smoothing: 1)
+        position = restingPosition
+        scale = restingScale
+        dance = 0
         grip = 0
         lean = 0
 
@@ -260,11 +295,12 @@ struct GhostMotion: Equatable, Sendable {
         let maxLoud = audibleRows.map(\.targetPercent).max() ?? 0
 
         pose = GhostPose(
-            expression: audibleRows.isEmpty && !input.isCallModeOn ? .sleeping : .idle,
+            expression: audibleRows.isEmpty && pastime != .call ? .sleeping : .idle,
             isAtBar: false,
             isGripping: false,
-            isOnPhone: input.isCallModeOn,
+            isOnPhone: pastime == .call,
             isTalking: true,
+            isWatching: pastime == .video,
             grip: 0,
             leanDegrees: 0,
             direction: 1,
