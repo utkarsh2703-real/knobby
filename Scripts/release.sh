@@ -12,7 +12,8 @@ git fetch --quiet origin main
 make test
 make app VERSION="$version"
 # With any other signature, macOS would ask everyone for the audio permission again.
-codesign -dvv dist/Knobby.app 2>&1 | grep -q "^Authority=Knobby Signing$" || { echo "not signed with Knobby Signing" >&2; exit 1; }
+signature="$(codesign -dvv dist/Knobby.app 2>&1)"
+grep -q "^Authority=Knobby Signing$" <<< "$signature" || { echo "not signed with Knobby Signing" >&2; exit 1; }
 Scripts/make-dmg.sh "$version"
 Scripts/make-update.sh "$version"
 gh release create "v$version" "dist/Knobby-$version.dmg" "dist/Knobby-$version.zip" "dist/Knobby-$version.zip.sig" \
