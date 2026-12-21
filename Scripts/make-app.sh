@@ -13,6 +13,8 @@ binary="$(swift build -c release --show-bin-path)/Knobby"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$binary" "$app/Contents/MacOS/Knobby"
+# Drop debug symbols before signing so local build paths stay out of the shipped binary.
+strip -S "$app/Contents/MacOS/Knobby"
 cp Resources/Info.plist "$app/Contents/Info.plist"
 cp Resources/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
