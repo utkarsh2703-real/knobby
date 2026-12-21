@@ -13,10 +13,13 @@ struct AudioError: Error {
 extension AudioObjectID {
     static let system = AudioObjectID(kAudioObjectSystemObject)
 
-    private static func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+    private static func address(
+        _ selector: AudioObjectPropertySelector,
+        scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal
+    ) -> AudioObjectPropertyAddress {
         AudioObjectPropertyAddress(
             mSelector: selector,
-            mScope: kAudioObjectPropertyScopeGlobal,
+            mScope: scope,
             mElement: kAudioObjectPropertyElementMain
         )
     }
@@ -50,9 +53,10 @@ extension AudioObjectID {
     /// Calls `handler` on the main queue whenever the property changes, until the result is released.
     func observe(
         _ selector: AudioObjectPropertySelector,
+        scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal,
         handler: @escaping @MainActor () -> Void
     ) -> PropertyObservation {
-        PropertyObservation(object: self, address: Self.address(selector), handler: handler)
+        PropertyObservation(object: self, address: Self.address(selector, scope: scope), handler: handler)
     }
 }
 

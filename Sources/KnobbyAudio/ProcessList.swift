@@ -68,16 +68,18 @@ final class ProcessList {
         (try? AudioObjectID.system.objects(kAudioHardwarePropertyProcessObjectList)) ?? []
     }
 
+    /// macOS never announces changes to IsRunningOutput or IsRunningInput, so this watches what does change
+    /// with them: whether the process is running at all, and which speakers and microphones it uses.
     private func observeProcesses() {
         let current = Set(currentProcesses())
         processObservations = processObservations.filter { current.contains($0.key) }
         for process in current where processObservations[process] == nil {
+            let changed: @MainActor () -> Void = { [weak self] in self?.onChange() }
             processObservations[process] = [
-                kAudioProcessPropertyIsRunningOutput,
-                kAudioProcessPropertyIsRunningInput,
-            ].map { selector in
-                process.observe(selector) { [weak self] in self?.onChange() }
-            }
+                process.observe(kAudioProcessPropertyIsRunning, handler: changed),
+                process.observe(kAudioProcessPropertyDevices, scope: kAudioObjectPropertyScopeOutput, handler: changed),
+                process.observe(kAudioProcessPropertyDevices, scope: kAudioObjectPropertyScopeInput, handler: changed),
+            ]
         }
     }
 
